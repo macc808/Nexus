@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ profile_user.username }} | Nexus{% endblock %}
+
+{% block content %}
+  <section class="card profile-header">
+    <h1>{{ profile_user.username }}</h1>
+    <p>{{ profile_user.email|default:'No email provided yet.' }}</p>
+    <p>Member since {{ profile_user.date_joined|date:'d M Y' }}</p>
+  </section>
+
+  <section class="card profile-feed">
+    <h2>Posts</h2>
+    {% if posts %}
+      {% for post in posts %}
+        <article class="post-item">
+          <div class="post-header">
+            <strong>{{ post.author.username }}</strong>
+            <span>{{ post.created_at|date:'d M Y H:i' }}</span>
+          </div>
+          <p>{{ post.text }}</p>
+        </article>
+      {% endfor %}
+    {% else %}
+      <p>This user has not published any posts yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}
