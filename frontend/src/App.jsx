@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 const djangoOrigin = `${window.location.protocol}//${window.location.hostname}:8000`
@@ -138,10 +138,14 @@ function PostCard({ post, isAuthenticated, onRepost }) {
         </a>
         <time dateTime={post.created_at}>{formatDate(post.created_at)}</time>
       </div>
+      {currentPost.title && <h3 className="post-title">{currentPost.title}</h3>}
       {currentPost.text && <p>{currentPost.text}</p>}
       {currentPost.repost_of && (
         <div className="reposted-post">
           <strong>{currentPost.repost_of.author}</strong>
+          {currentPost.repost_of.title && (
+            <h4 className="post-title">{currentPost.repost_of.title}</h4>
+          )}
           {currentPost.repost_of.text && <p>{currentPost.repost_of.text}</p>}
           {currentPost.repost_of.media_url && (
             <img src={currentPost.repost_of.media_url} alt="Shared post media" />
@@ -592,11 +596,13 @@ function ConnectionList({ title, usernames }) {
 
 function FeedPage() {
   const [feed, setFeed] = useState(null)
-  const [postType, setPostType] = useState('status')
+  const [title, setTitle] = useState('')
   const [text, setText] = useState('')
-  const [imageFile, setImageFile] = useState(null)
-  const [mediaUrl, setMediaUrl] = useState('')
-  const [linkUrl, setLinkUrl] = useState('')
+  const [imageAttachment, setImageAttachment] = useState(null)
+  const imageFile = imageAttachment?.file
+  const imagePreviewUrl = imageAttachment?.previewUrl
+  const imageInputRef = useRef(null)
+  const publishingRef = useRef(false)
   const [loading, setLoading] = useState(true)
   const [publishing, setPublishing] = useState(false)
   const [requestWorking, setRequestWorking] = useState('')
@@ -613,13 +619,6 @@ function FeedPage() {
     } finally {
       setLoading(false)
     }
-  }
-
-  function changePostType(event) {
-    setPostType(event.target.value)
-    setImageFile(null)
-    setMediaUrl('')
-    setLinkUrl('')
   }
 
   useEffect(() => {
@@ -640,16 +639,22 @@ function FeedPage() {
     }
   }, [])
 
+  useEffect(() => () => {
+    if (imageAttachment?.previewUrl) {
+      URL.revokeObjectURL(imageAttachment.previewUrl)
+    }
+  }, [imageAttachment])
+
   async function publishPost(event) {
     event.preventDefault()
+    if (publishingRef.current) return
+    publishingRef.current = true
     setPublishing(true)
     setError('')
     try {
       const formData = new FormData()
-      formData.append('post_type', postType)
+      formData.append('title', title)
       formData.append('text', text)
-      formData.append('media_url', mediaUrl)
-      formData.append('link_url', linkUrl)
       if (imageFile) {
         formData.append('image', imageFile)
       }
@@ -658,19 +663,24 @@ function FeedPage() {
         method: 'POST',
         body: formData,
       })
-      setFeed((current) => ({
-        ...current,
-        posts: [result.post, ...current.posts],
-      }))
+      setTitle('')
       setText('')
-      setImageFile(null)
-      setMediaUrl('')
-      setLinkUrl('')
-      setPostType('status')
+      setImageAttachment(null)
+      if (imageInputRef.current) imageInputRef.current.value = ''
       setComposerOpen(false)
+      if (feed) {
+        setFeed((current) =>
+          current
+            ? { ...current, posts: [result.post, ...current.posts] }
+            : current,
+        )
+      } else {
+        await loadFeed()
+      }
     } catch (publishError) {
       setError(publishError.message)
     } finally {
+      publishingRef.current = false
       setPublishing(false)
     }
   }
@@ -842,60 +852,69 @@ function FeedPage() {
               </button>
             </div>
             <form onSubmit={publishPost}>
-              <label>
-                Post type
-                <select
-                  value={postType}
-                  onChange={changePostType}
-                >
-                  <option value="status">Status</option>
-                  <option value="image">Photo</option>
-                  <option value="video">Video</option>
-                  <option value="link">Link</option>
-                </select>
+              <label className="post-title-field">
+                Title <span aria-hidden="true">*</span>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="Give your post a title"
+                  maxLength="300"
+                  required
+                />
               </label>
-              <label>
-                Message
+              <label className="post-body-field">
+                Body text <span>(optional)</span>
                 <textarea
-                  rows="4"
+                  rows="6"
                   value={text}
                   onChange={(event) => setText(event.target.value)}
-                  placeholder="What would you like to share?"
+                  placeholder="Share more details with your community..."
                   maxLength="5000"
                 />
               </label>
-              {postType === 'image' && (
-                <label>
-                  Upload photo
+              <div className="image-upload-section">
+                <label className="image-upload-button">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13ZM6 6v12h12V6H6Zm.9 10.5 3.2-3.8 2.2 2.5 2.1-2.6 2.7 3.9H6.9Zm2.6-6.1a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4Z" />
+                  </svg>
+                  <span>{imageFile ? 'Change image' : 'Add image'}</span>
                   <input
+                    ref={imageInputRef}
+                    className="image-upload-input"
                     type="file"
                     accept="image/*"
-                    onChange={(event) => setImageFile(event.target.files?.[0] || null)}
-                  />
-                  {imageFile && <span>{imageFile.name}</span>}
-                </label>
-              )}
-              {postType === 'video' && (
-                <label>
-                  Video URL
-                  <input
-                    type="url"
-                    value={mediaUrl}
-                    onChange={(event) => setMediaUrl(event.target.value)}
-                    placeholder="https://..."
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      setImageAttachment(
+                        file
+                          ? { file, previewUrl: URL.createObjectURL(file) }
+                          : null,
+                      )
+                    }}
                   />
                 </label>
-              )}
-              {postType === 'link' && (
-                <label>
-                  Link URL
-                  <input
-                    type="url"
-                    value={linkUrl}
-                    onChange={(event) => setLinkUrl(event.target.value)}
-                    placeholder="https://..."
-                  />
-                </label>
+                <span className="image-upload-hint">PNG, JPG, GIF or WEBP · up to 10 MB</span>
+              </div>
+              {imageFile && (
+                <div className="image-preview-card">
+                  {imagePreviewUrl && (
+                    <img src={imagePreviewUrl} alt="Selected post preview" />
+                  )}
+                  <div className="image-preview-details">
+                    <span title={imageFile.name}>{imageFile.name}</span>
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => {
+                        setImageAttachment(null)
+                        if (imageInputRef.current) imageInputRef.current.value = ''
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
               )}
               {error && <p className="notice notice-error" role="alert">{error}</p>}
               <div className="form-actions">

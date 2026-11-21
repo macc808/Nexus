@@ -19,6 +19,7 @@ class Post(models.Model):
         choices=Type.choices,
         default=Type.STATUS,
     )
+    title = models.CharField(max_length=300, blank=True, default='')
     text = models.TextField(blank=True, default='', max_length=5000)
     media_url = models.URLField(blank=True, default='')
     link_url = models.URLField(blank=True, default='')
@@ -47,7 +48,7 @@ class Post(models.Model):
         ]
 
     def __str__(self):
-        return f'{self.author}: {self.text[:40]}'
+        return f'{self.author}: {self.title or self.text[:40]}'
 
 
 class PostLike(models.Model):

@@ -46,23 +46,37 @@ class PostsApiTests(TestCase):
 
         response = self.post_json(
             self.feed_url,
-            {'post_type': 'status', 'text': 'Hello, Nexus!'},
+            {'title': 'First post', 'text': 'Hello, Nexus!'},
         )
 
         self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['post']['title'], 'First post')
         self.assertEqual(response.json()['post']['text'], 'Hello, Nexus!')
         self.assertEqual(Post.objects.get().author, self.alice)
 
-    def test_media_post_requires_media_url(self):
+    def test_post_requires_a_title(self):
         self.client.force_login(self.alice)
 
         response = self.post_json(
             self.feed_url,
-            {'post_type': 'image', 'text': 'A photo', 'media_url': ''},
+            {'text': 'A post without a title'},
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn('image', response.json()['errors'])
+        self.assertIn('title', response.json()['errors'])
+
+    def test_home_composer_has_title_body_and_image_upload_fields(self):
+        self.client.force_login(self.alice)
+
+        response = self.client.get(reverse('home'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Title')
+        self.assertContains(response, 'Body text')
+        self.assertContains(response, 'Image')
+        self.assertNotContains(response, 'Post type')
+        self.assertNotContains(response, 'Media url')
+        self.assertNotContains(response, 'Link url')
 
     def test_image_post_accepts_an_uploaded_photo(self):
         self.client.force_login(self.alice)
@@ -71,7 +85,7 @@ class PostsApiTests(TestCase):
                 response = self.client.post(
                     self.feed_url,
                     {
-                        'post_type': 'image',
+                        'title': 'A photo',
                         'text': 'A photo',
                         'image': make_test_image(),
                     },

@@ -60,7 +60,8 @@
             <strong>{{ post.author.username }}</strong>
             <span>{{ post.created_at|date:'d M Y H:i' }}</span>
           </div>
-          <p>{{ post.text }}</p>
+          {% if post.title %}<h3 class="post-title">{{ post.title }}</h3>{% endif %}
+          {% if post.text %}<p>{{ post.text }}</p>{% endif %}
         </article>
       {% endfor %}
     {% else %}

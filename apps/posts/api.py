@@ -32,6 +32,7 @@ def serialize_post(post):
     return {
         'id': post.pk,
         'author': post.author.username,
+        'title': post.title,
         'post_type': post.post_type,
         'text': post.text,
         'media_url': post.image.url if post.image else post.media_url,
@@ -44,6 +45,7 @@ def serialize_post(post):
             {
                 'id': original.pk,
                 'author': original.author.username,
+                'title': original.title,
                 'post_type': original.post_type,
                 'text': original.text,
                 'media_url': (

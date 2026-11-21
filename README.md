@@ -27,8 +27,8 @@ Django at `http://127.0.0.1:8000/login/` or
 Vite proxies `/api` requests to Django during development.
 
 The current MVP supports editable profile details, friend requests, following,
-status/photo/video/link posts, likes, comments, reposts, and a feed of your own
-posts and those from friends and followed accounts, plus recommended posts.
-Photos and profile avatars can be uploaded (up to 10 MB each) and are stored
-under Django's local `media/` directory. Video posts still use a URL; group
-posts are not implemented yet.
+titled text/photo posts, likes, comments, reposts, and a feed of your own posts
+and those from friends and followed accounts, plus recommended posts. The post
+composer requires a title, supports optional body text, and accepts an image
+upload. Post photos and profile avatars are limited to 10 MB and stored under
+Django's local `media/` directory.

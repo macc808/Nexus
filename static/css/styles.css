@@ -104,7 +104,116 @@ nav {
 }
 
 .composer-toggle form {
+    display: grid;
+    gap: 1.25rem;
     margin-top: 1rem;
+    padding: 1.5rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 16px;
+    background: #fff;
+}
+
+.composer-toggle .post-title-field,
+.composer-toggle .post-body-field {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0;
+    color: #263248;
+    font-weight: 650;
+}
+
+.composer-toggle .post-title-field > span {
+    color: #dc4444;
+}
+
+.composer-toggle .post-body-field > span {
+    color: #7b8495;
+    font-weight: 400;
+}
+
+.composer-toggle .post-title-input {
+    min-height: 3.25rem;
+    font-size: 1.1rem;
+    font-weight: 600;
+}
+
+.composer-toggle textarea.post-input {
+    min-height: 9rem;
+    line-height: 1.55;
+}
+
+.image-upload-section {
+    display: grid;
+    justify-items: start;
+    gap: 0.6rem;
+}
+
+.image-upload-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin: 0;
+    color: #263248;
+    cursor: pointer;
+}
+
+.image-upload-heading svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: currentColor;
+}
+
+.image-upload-heading small {
+    color: #7b8495;
+    font-weight: 400;
+}
+
+.composer-toggle .image-upload-input {
+    width: min(100%, 34rem);
+    padding: 0.45rem;
+    border: 1px solid #d5dae4;
+    border-radius: 0.75rem;
+    background: #fff;
+    color: #4b5565;
+    cursor: pointer;
+}
+
+.composer-toggle .image-upload-input::file-selector-button {
+    margin-right: 0.85rem;
+    padding: 0.65rem 1rem;
+    border: 0;
+    border-radius: 0.55rem;
+    background: #eef2ff;
+    color: #2947bd;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 650;
+    transition: background 120ms ease, color 120ms ease;
+}
+
+.composer-toggle .image-upload-input::file-selector-button:hover {
+    background: #dfe6ff;
+    color: #1d379e;
+}
+
+.image-upload-hint {
+    color: #7b8495;
+    font-size: 0.8rem;
+    font-weight: 400;
+}
+
+.composer-toggle .errorlist {
+    margin: 0;
+    padding-left: 1.2rem;
+    color: #b42318;
+    font-size: 0.85rem;
+    font-weight: 400;
+}
+
+.composer-toggle button.primary-btn {
+    justify-self: end;
+    min-width: 6rem;
+    padding: 0.75rem 1.4rem;
 }
 
 .post-media {
@@ -135,6 +244,14 @@ nav {
     border-top: 1px solid #e5e7eb;
     padding-top: 1rem;
     margin-top: 1rem;
+}
+
+.post-title {
+    margin: 0 0 0.45rem;
+    color: #202a40;
+    font-size: 1.2rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 .post-header {
@@ -216,5 +333,9 @@ button.primary-btn:hover {
 @media (max-width: 768px) {
     .feed-layout {
         grid-template-columns: 1fr;
+    }
+
+    .composer-toggle form {
+        padding: 1rem;
     }
 }

@@ -336,6 +336,19 @@ a {
   font-size: 12px;
 }
 
+.post-title {
+  margin: 0 0 8px;
+  color: #202a40;
+  font-size: 20px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.reposted-post .post-title {
+  margin-top: 8px;
+  font-size: 16px;
+}
+
 .post p {
   line-height: 1.65;
   white-space: pre-wrap;
@@ -475,14 +488,14 @@ a {
 }
 
 .composer-modal {
-  width: min(620px, 100%);
+  width: min(720px, 100%);
   max-height: min(90vh, 800px);
   overflow-y: auto;
 }
 
 .composer-modal form {
   display: grid;
-  gap: 14px;
+  gap: 18px;
 }
 
 .composer-modal label {
@@ -494,19 +507,136 @@ a {
 }
 
 .composer-modal input,
-.composer-modal textarea,
-.composer-modal select {
+.composer-modal textarea {
   width: 100%;
-  padding: 11px 12px;
+  padding: 13px 14px;
   border: 1px solid #dce1eb;
-  border-radius: 8px;
-  outline-color: #3457d5;
+  border-radius: 10px;
+  outline: none;
   color: #172033;
   background: #fff;
 }
 
+.composer-modal input:focus,
+.composer-modal textarea:focus {
+  border-color: #3457d5;
+  box-shadow: 0 0 0 3px rgb(52 87 213 / 12%);
+}
+
+.composer-modal .post-title-field {
+  gap: 8px;
+}
+
+.post-title-field > span {
+  color: #d04444;
+}
+
+.composer-modal .post-title-field input {
+  min-height: 52px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.composer-modal .post-body-field > span {
+  color: #8991a3;
+  font-weight: 400;
+}
+
 .composer-modal textarea {
+  min-height: 150px;
   resize: vertical;
+  line-height: 1.6;
+}
+
+.image-upload-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.composer-modal .image-upload-button {
+  position: relative;
+  display: inline-flex;
+  min-height: 44px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 9px;
+  padding: 0 16px;
+  border: 1px solid #dce1eb;
+  border-radius: 10px;
+  background: #f7f8fb;
+  color: #34415d;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.composer-modal .image-upload-button:hover {
+  border-color: #aab8f0;
+  background: #f0f3ff;
+  color: #3457d5;
+}
+
+.composer-modal .image-upload-button:focus-within {
+  outline: 3px solid rgb(52 87 213 / 18%);
+  outline-offset: 2px;
+}
+
+.image-upload-button svg,
+.image-upload-heading svg {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  fill: currentColor;
+}
+
+.composer-modal .image-upload-button .image-upload-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.image-upload-hint {
+  color: #8991a3;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.image-preview-card {
+  overflow: hidden;
+  border: 1px solid #e7eaf0;
+  border-radius: 12px;
+  background: #f7f8fb;
+}
+
+.image-preview-card img {
+  display: block;
+  width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  background: #eef0f5;
+}
+
+.image-preview-details {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  color: #59647a;
+  font-size: 13px;
+}
+
+.image-preview-details > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .modal-heading {
@@ -592,6 +722,18 @@ a {
 
 .feed-composer textarea {
   resize: vertical;
+}
+
+@media (max-width: 700px) {
+  .modal-backdrop {
+    place-items: start center;
+    padding: 12px;
+  }
+
+  .composer-modal {
+    max-height: calc(100vh - 24px);
+    padding: 18px;
+  }
 }
 
 .feed-composer h2 {
