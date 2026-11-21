@@ -11,12 +11,14 @@
     </div>
 
     <div class="card composer">
-      <h3>Create post</h3>
-      <form method="post" action="{% url 'home' %}">
+      <details class="composer-toggle">
+        <summary class="primary-btn">Add post</summary>
+        <form method="post" action="{% url 'home' %}" enctype="multipart/form-data">
         {% csrf_token %}
         {{ form.as_p }}
         <button type="submit" class="primary-btn">Publish</button>
       </form>
+      </details>
     </div>
   </section>
 
@@ -30,10 +32,51 @@
             <span>{{ post.created_at|date:'d M Y H:i' }}</span>
           </div>
           <p>{{ post.text }}</p>
+          {% if post.image %}
+            <img class="post-media" src="{{ post.image.url }}" alt="Post photo">
+          {% elif post.media_url %}
+            {% if post.post_type == 'video' %}
+              <video class="post-media" controls src="{{ post.media_url }}"></video>
+            {% else %}
+              <img class="post-media" src="{{ post.media_url }}" alt="Post media">
+            {% endif %}
+          {% endif %}
+          {% if post.link_url %}
+            <a href="{{ post.link_url }}" target="_blank" rel="noreferrer">{{ post.link_url }}</a>
+          {% endif %}
         </article>
       {% endfor %}
     {% else %}
       <p>No posts yet. Be the first to share something.</p>
+    {% endif %}
+  </section>
+
+  <section class="feed card">
+    <h2>Recommended posts</h2>
+    {% if recommendations %}
+      {% for post in recommendations %}
+        <article class="post-item">
+          <div class="post-header">
+            <strong><a href="{% url 'profile' post.author.username %}">{{ post.author.username }}</a></strong>
+            <span>{{ post.created_at|date:'d M Y H:i' }}</span>
+          </div>
+          <p>{{ post.text }}</p>
+          {% if post.image %}
+            <img class="post-media" src="{{ post.image.url }}" alt="Post photo">
+          {% elif post.media_url %}
+            {% if post.post_type == 'video' %}
+              <video class="post-media" controls src="{{ post.media_url }}"></video>
+            {% else %}
+              <img class="post-media" src="{{ post.media_url }}" alt="Post media">
+            {% endif %}
+          {% endif %}
+          {% if post.link_url %}
+            <a href="{{ post.link_url }}" target="_blank" rel="noreferrer">{{ post.link_url }}</a>
+          {% endif %}
+        </article>
+      {% endfor %}
+    {% else %}
+      <p>No recommendations yet.</p>
     {% endif %}
   </section>
 {% endblock %}

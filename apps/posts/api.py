@@ -1,0 +1,255 @@
+import json
+from json import JSONDecodeError
+
+from django.db.models import Count, Exists, OuterRef, Value
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_http_methods
+
+from apps.profiles.models import Follow, FriendRequest
+
+from .forms import PostForm
+from .models import Post, PostComment, PostLike
+
+def _post_queryset(viewer):
+    queryset = Post.objects.select_related(
+        'author',
+        'repost_of',
+        'repost_of__author',
+    ).annotate(
+        like_count=Count('likes', distinct=True),
+        comment_count=Count('comments', distinct=True),
+    )
+    if viewer.is_authenticated:
+        liked_posts = PostLike.objects.filter(post=OuterRef('pk'), user=viewer)
+        return queryset.annotate(liked_by_viewer=Exists(liked_posts))
+    return queryset.annotate(liked_by_viewer=Value(False))
+
+
+def serialize_post(post):
+    original = post.repost_of
+    return {
+        'id': post.pk,
+        'author': post.author.username,
+        'post_type': post.post_type,
+        'text': post.text,
+        'media_url': post.image.url if post.image else post.media_url,
+        'link_url': post.link_url,
+        'created_at': post.created_at.isoformat(),
+        'like_count': post.like_count,
+        'comment_count': post.comment_count,
+        'liked_by_viewer': post.liked_by_viewer,
+        'repost_of': (
+            {
+                'id': original.pk,
+                'author': original.author.username,
+                'post_type': original.post_type,
+                'text': original.text,
+                'media_url': (
+                    original.image.url if original.image else original.media_url
+                ),
+                'link_url': original.link_url,
+            }
+            if original
+            else None
+        ),
+    }
+
+
+def _read_json(request):
+    try:
+        data = json.loads(request.body)
+    except (JSONDecodeError, UnicodeDecodeError):
+        return None, JsonResponse(
+            {'error': 'Request body must be valid JSON.'},
+            status=400,
+        )
+    if not isinstance(data, dict):
+        return None, JsonResponse(
+            {'error': 'Request body must be a JSON object.'},
+            status=400,
+        )
+    return data, None
+
+
+def _require_user(request):
+    if request.user.is_authenticated:
+        return None
+    return JsonResponse({'error': 'Authentication required.'}, status=401)
+
+
+@ensure_csrf_cookie
+@require_http_methods(['GET', 'POST'])
+def posts_api(request):
+    if request.method == 'GET':
+        if not request.user.is_authenticated:
+            return JsonResponse({'error': 'Authentication required.'}, status=401)
+
+        friend_requests = FriendRequest.objects.filter(
+            status=FriendRequest.Status.ACCEPTED,
+        )
+        friend_ids = set(
+            friend_requests.filter(sender=request.user).values_list(
+                'receiver_id',
+                flat=True,
+            )
+        ) | set(
+            friend_requests.filter(receiver=request.user).values_list(
+                'sender_id',
+                flat=True,
+            )
+        )
+        followed_ids = Follow.objects.filter(
+            follower=request.user,
+        ).values_list('followed_id', flat=True)
+        author_ids = friend_ids | set(followed_ids) | {request.user.pk}
+        posts = _post_queryset(request.user).filter(
+            author_id__in=author_ids,
+        )[:100]
+        recommendations = (
+            _post_queryset(request.user)
+            .exclude(author_id__in=author_ids)
+            .order_by('-like_count', '-comment_count', '-created_at')[:10]
+        )
+        return JsonResponse({
+            'posts': [serialize_post(post) for post in posts],
+            'recommendations': [
+                serialize_post(post) for post in recommendations
+            ],
+            'username': request.user.username,
+            'friend_requests': [
+                {'username': friend_request.sender.username}
+                for friend_request in FriendRequest.objects.filter(
+                    receiver=request.user,
+                    status=FriendRequest.Status.PENDING,
+                ).select_related('sender')
+            ],
+        })
+
+    auth_error = _require_user(request)
+    if auth_error:
+        return auth_error
+    if request.content_type == 'application/json':
+        data, error = _read_json(request)
+        if error:
+            return error
+        files = None
+    elif request.content_type.startswith('multipart/form-data'):
+        data = request.POST
+        files = request.FILES
+    else:
+        return JsonResponse(
+            {'error': 'Send post data as JSON or multipart form data.'},
+            status=415,
+        )
+
+    form = PostForm(data, files)
+    if not form.is_valid():
+        return JsonResponse({'errors': form.errors.get_json_data()}, status=400)
+    post = form.save(commit=False)
+    post.author = request.user
+    post.save()
+    return JsonResponse(
+        {'post': serialize_post(_post_queryset(request.user).get(pk=post.pk))},
+        status=201,
+    )
+
+
+@ensure_csrf_cookie
+@require_http_methods(['POST', 'DELETE'])
+def post_like_api(request, post_id):
+    auth_error = _require_user(request)
+    if auth_error:
+        return auth_error
+    post = get_object_or_404(Post, pk=post_id)
+
+    if request.method == 'POST':
+        PostLike.objects.get_or_create(post=post, user=request.user)
+    else:
+        PostLike.objects.filter(post=post, user=request.user).delete()
+
+    return JsonResponse({
+        'like_count': post.likes.count(),
+        'liked_by_viewer': request.method == 'POST',
+    })
+
+
+@ensure_csrf_cookie
+@require_http_methods(['GET', 'POST'])
+def post_comments_api(request, post_id):
+    post = get_object_or_404(Post, pk=post_id)
+    if request.method == 'GET':
+        comments = post.comments.select_related('author')
+        return JsonResponse({
+            'comments': [
+                {
+                    'id': comment.pk,
+                    'author': comment.author.username,
+                    'text': comment.text,
+                    'created_at': comment.created_at.isoformat(),
+                }
+                for comment in comments
+            ],
+            'is_authenticated': request.user.is_authenticated,
+        })
+
+    auth_error = _require_user(request)
+    if auth_error:
+        return auth_error
+    data, error = _read_json(request)
+    if error:
+        return error
+    text = data.get('text')
+    if not isinstance(text, str) or not text.strip():
+        return JsonResponse({'error': 'Comment cannot be empty.'}, status=400)
+    if len(text.strip()) > 2000:
+        return JsonResponse({'error': 'Comment must be 2000 characters or fewer.'}, status=400)
+
+    comment = PostComment.objects.create(
+        post=post,
+        author=request.user,
+        text=text.strip(),
+    )
+    return JsonResponse(
+        {
+            'comment': {
+                'id': comment.pk,
+                'author': comment.author.username,
+                'text': comment.text,
+                'created_at': comment.created_at.isoformat(),
+            },
+        },
+        status=201,
+    )
+
+
+@ensure_csrf_cookie
+@require_http_methods(['POST'])
+def post_repost_api(request, post_id):
+    auth_error = _require_user(request)
+    if auth_error:
+        return auth_error
+    post = get_object_or_404(Post, pk=post_id)
+    original = post.repost_of or post
+    if original.author_id == request.user.pk:
+        return JsonResponse({'error': 'You cannot repost your own post.'}, status=400)
+
+    data, error = _read_json(request)
+    if error:
+        return error
+    text = data.get('text', '')
+    if not isinstance(text, str):
+        return JsonResponse({'error': 'Repost text must be a string.'}, status=400)
+    repost, created = Post.objects.get_or_create(
+        author=request.user,
+        repost_of=original,
+        defaults={'text': text.strip(), 'post_type': Post.Type.STATUS},
+    )
+    if not created:
+        return JsonResponse({'error': 'You have already reposted this post.'}, status=409)
+
+    return JsonResponse(
+        {'post': serialize_post(_post_queryset(request.user).get(pk=repost.pk))},
+        status=201,
+    )

@@ -62,6 +62,60 @@ nav {
     margin: 0 auto;
 }
 
+.profile-cover {
+    min-height: 220px;
+    background-position: center;
+    background-size: cover;
+    color: #fff;
+}
+
+.profile-avatar {
+    width: 96px;
+    height: 96px;
+    border: 3px solid #fff;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.profile-user-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding-left: 1.25rem;
+}
+
+.profile-user-list a {
+    color: #2563eb;
+}
+
+.composer-toggle summary {
+    display: inline-block;
+    border-radius: 10px;
+    padding: 0.8rem 1.1rem;
+    background: #2563eb;
+    color: #fff;
+    cursor: pointer;
+    font-weight: 600;
+    list-style: none;
+}
+
+.composer-toggle summary::-webkit-details-marker {
+    display: none;
+}
+
+.composer-toggle form {
+    margin-top: 1rem;
+}
+
+.post-media {
+    display: block;
+    width: 100%;
+    max-height: 520px;
+    margin-top: 0.75rem;
+    border-radius: 10px;
+    object-fit: contain;
+}
+
 .feed-layout {
     display: grid;
     grid-template-columns: 280px 1fr;

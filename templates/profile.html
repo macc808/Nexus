@@ -3,10 +3,52 @@
 {% block title %}{{ profile_user.username }} | Nexus{% endblock %}
 
 {% block content %}
-  <section class="card profile-header">
+  <section class="card profile-header{% if profile.cover_url %} profile-cover{% endif %}" {% if profile.cover_url %}style="background-image: linear-gradient(90deg, rgba(17, 24, 39, .82), rgba(17, 24, 39, .2)), url('{{ profile.cover_url|escape }}')"{% endif %}>
+    {% if profile.avatar %}
+      <img class="profile-avatar" src="{{ profile.avatar.url }}" alt="{{ profile_user.username }}'s avatar">
+    {% elif profile.avatar_url %}
+      <img class="profile-avatar" src="{{ profile.avatar_url }}" alt="{{ profile_user.username }}'s avatar">
+    {% endif %}
     <h1>{{ profile_user.username }}</h1>
-    <p>{{ profile_user.email|default:'No email provided yet.' }}</p>
+    <p>{{ profile.bio|default:'No bio added yet.' }}</p>
+    {% if request.user.is_authenticated and request.user.pk == profile_user.pk %}
+      <p>{{ profile_user.email|default:'No email provided yet.' }}</p>
+    {% endif %}
     <p>Member since {{ profile_user.date_joined|date:'d M Y' }}</p>
+  </section>
+
+  <section class="card profile-social">
+    <h2>Community</h2>
+    <h3>Friends ({{ friends|length }})</h3>
+    <ul class="profile-user-list">
+      {% for friend in friends %}
+        <li><a href="{% url 'profile' friend.username %}">{{ friend.username }}</a></li>
+      {% empty %}
+        <li>No friends yet.</li>
+      {% endfor %}
+    </ul>
+    <h3>Followers ({{ followers|length }})</h3>
+    <ul class="profile-user-list">
+      {% for follower in followers %}
+        <li><a href="{% url 'profile' follower.username %}">{{ follower.username }}</a></li>
+      {% empty %}
+        <li>No followers yet.</li>
+      {% endfor %}
+    </ul>
+    <h3>Following ({{ following|length }})</h3>
+    <ul class="profile-user-list">
+      {% for followed_user in following %}
+        <li><a href="{% url 'profile' followed_user.username %}">{{ followed_user.username }}</a></li>
+      {% empty %}
+        <li>Not following anyone yet.</li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="card profile-activity">
+    <h2>Activity</h2>
+    <p>Joined Nexus on {{ profile_user.date_joined|date:'d M Y' }}.</p>
+    <p>{{ posts|length }} published post{{ posts|length|pluralize }}.</p>
   </section>
 
   <section class="card profile-feed">
