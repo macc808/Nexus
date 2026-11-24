@@ -25,7 +25,7 @@ SECRET_KEY = 'django-insecure-!x@9a#p6bqa598(0*@f*eyiu1hvpvgmy4t-gz2@%9vbm6)(j_w
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver']
 CSRF_TRUSTED_ORIGINS = [
     'http://localhost:5173',
     'http://127.0.0.1:5173',
@@ -35,6 +35,7 @@ CSRF_TRUSTED_ORIGINS = [
 # Application definition
 
 INSTALLED_APPS = [
+    'daphne',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -44,6 +45,8 @@ INSTALLED_APPS = [
     'apps.users',
     'apps.profiles',
     'apps.posts',
+    'apps.groups',
+    'apps.chat',
 ]
 
 MIDDLEWARE = [
@@ -74,6 +77,12 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'SocialNet.wsgi.application'
+ASGI_APPLICATION = 'SocialNet.asgi.application'
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels.layers.InMemoryChannelLayer',
+    },
+}
 
 
 # Database
@@ -125,6 +134,7 @@ STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+PRIVATE_CHAT_MEDIA_ROOT = BASE_DIR / 'private_media'
 LOGIN_URL = 'login'
 
 # Email

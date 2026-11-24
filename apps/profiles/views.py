@@ -19,7 +19,10 @@ User = get_user_model()
 def profile_view(request, username):
     user = get_object_or_404(User, username=username)
     profile, _ = Profile.objects.get_or_create(user=user)
-    posts = Post.objects.filter(author=user).select_related('author')
+    posts = Post.objects.filter(
+        author=user,
+        group__isnull=True,
+    ).select_related('author')
     accepted_requests = FriendRequest.objects.filter(
         status=FriendRequest.Status.ACCEPTED,
     )
@@ -50,7 +53,7 @@ def profile_view(request, username):
 
 
 def _profile_data(user, profile, viewer):
-    posts = list(_post_queryset(viewer).filter(author=user))
+    posts = list(_post_queryset(viewer).filter(author=user, group__isnull=True))
     accepted_requests = FriendRequest.objects.filter(
         status=FriendRequest.Status.ACCEPTED,
     )

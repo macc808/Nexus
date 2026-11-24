@@ -1,9 +1,11 @@
 import json
+import mimetypes
 from json import JSONDecodeError
 
 from django.db.models import Count, Exists, OuterRef, Value
-from django.http import JsonResponse
+from django.http import FileResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 
@@ -15,8 +17,10 @@ from .models import Post, PostComment, PostLike
 def _post_queryset(viewer):
     queryset = Post.objects.select_related(
         'author',
+        'group',
         'repost_of',
         'repost_of__author',
+        'repost_of__group',
     ).annotate(
         like_count=Count('likes', distinct=True),
         comment_count=Count('comments', distinct=True),
@@ -35,8 +39,13 @@ def serialize_post(post):
         'title': post.title,
         'post_type': post.post_type,
         'text': post.text,
-        'media_url': post.image.url if post.image else post.media_url,
+        'media_url': (
+            reverse('post_image_api', args=[post.pk])
+            if post.image
+            else post.media_url
+        ),
         'link_url': post.link_url,
+        'group': post.group.slug if post.group_id else None,
         'created_at': post.created_at.isoformat(),
         'like_count': post.like_count,
         'comment_count': post.comment_count,
@@ -49,9 +58,12 @@ def serialize_post(post):
                 'post_type': original.post_type,
                 'text': original.text,
                 'media_url': (
-                    original.image.url if original.image else original.media_url
+                    reverse('post_image_api', args=[original.pk])
+                    if original.image
+                    else original.media_url
                 ),
                 'link_url': original.link_url,
+                'group': original.group.slug if original.group_id else None,
             }
             if original
             else None
@@ -81,6 +93,31 @@ def _require_user(request):
     return JsonResponse({'error': 'Authentication required.'}, status=401)
 
 
+def _can_view_post(user, post):
+    if post.group_id is None:
+        return True
+    return (
+        user.is_authenticated
+        and post.group.memberships.filter(user=user).exists()
+    )
+
+
+@require_http_methods(['GET'])
+def post_image_api(request, post_id):
+    post = get_object_or_404(Post, pk=post_id)
+    if not _can_view_post(request.user, post):
+        return JsonResponse({'error': 'Join the community to access this image.'}, status=403)
+    if not post.image:
+        return JsonResponse({'error': 'Post image not found.'}, status=404)
+    content_type = mimetypes.guess_type(post.image.name)[0] or 'application/octet-stream'
+    response = FileResponse(
+        post.image.open('rb'),
+        content_type=content_type,
+    )
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
 @ensure_csrf_cookie
 @require_http_methods(['GET', 'POST'])
 def posts_api(request):
@@ -108,9 +145,11 @@ def posts_api(request):
         author_ids = friend_ids | set(followed_ids) | {request.user.pk}
         posts = _post_queryset(request.user).filter(
             author_id__in=author_ids,
+            group__isnull=True,
         )[:100]
         recommendations = (
             _post_queryset(request.user)
+            .filter(group__isnull=True)
             .exclude(author_id__in=author_ids)
             .order_by('-like_count', '-comment_count', '-created_at')[:10]
         )
@@ -165,6 +204,8 @@ def post_like_api(request, post_id):
     if auth_error:
         return auth_error
     post = get_object_or_404(Post, pk=post_id)
+    if not _can_view_post(request.user, post):
+        return JsonResponse({'error': 'Join the community to access this post.'}, status=403)
 
     if request.method == 'POST':
         PostLike.objects.get_or_create(post=post, user=request.user)
@@ -181,6 +222,8 @@ def post_like_api(request, post_id):
 @require_http_methods(['GET', 'POST'])
 def post_comments_api(request, post_id):
     post = get_object_or_404(Post, pk=post_id)
+    if not _can_view_post(request.user, post):
+        return JsonResponse({'error': 'Join the community to access this post.'}, status=403)
     if request.method == 'GET':
         comments = post.comments.select_related('author')
         return JsonResponse({
@@ -233,7 +276,11 @@ def post_repost_api(request, post_id):
     if auth_error:
         return auth_error
     post = get_object_or_404(Post, pk=post_id)
+    if not _can_view_post(request.user, post):
+        return JsonResponse({'error': 'Join the community to access this post.'}, status=403)
     original = post.repost_of or post
+    if original.group_id is not None:
+        return JsonResponse({'error': 'Community posts cannot be reposted outside their group.'}, status=400)
     if original.author_id == request.user.pk:
         return JsonResponse({'error': 'You cannot repost your own post.'}, status=400)
 

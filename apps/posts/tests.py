@@ -92,8 +92,12 @@ class PostsApiTests(TestCase):
                 )
 
         self.assertEqual(response.status_code, 201)
-        self.assertTrue(Post.objects.get().image.name.startswith('posts/images/'))
-        self.assertIn('/media/posts/images/', response.json()['post']['media_url'])
+        post = Post.objects.get()
+        self.assertTrue(post.image.name.startswith('posts/images/'))
+        self.assertEqual(
+            response.json()['post']['media_url'],
+            reverse('post_image_api', args=[post.pk]),
+        )
 
     def test_feed_contains_own_friend_and_followed_posts_only(self):
         own_post = Post.objects.create(author=self.alice, text='Own')

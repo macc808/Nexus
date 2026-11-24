@@ -17,4 +17,13 @@ def create_post(request):
     else:
         form = PostForm()
 
-    return render(request, 'home.html', {'form': form, 'posts': Post.objects.select_related('author')[:10]})
+    return render(
+        request,
+        'home.html',
+        {
+            'form': form,
+            'posts': Post.objects.filter(group__isnull=True)
+            .select_related('author')[:10],
+            'recommendations': [],
+        },
+    )

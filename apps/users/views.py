@@ -25,9 +25,13 @@ def home(request):
         Follow.objects.filter(follower=request.user).values_list('followed_id', flat=True)
     )
     author_ids = friend_ids | followed_ids | {request.user.pk}
-    posts = Post.objects.filter(author_id__in=author_ids).select_related('author')[:10]
+    posts = Post.objects.filter(
+        author_id__in=author_ids,
+        group__isnull=True,
+    ).select_related('author')[:10]
     recommendations = (
-        Post.objects.exclude(author_id__in=author_ids)
+        Post.objects.filter(group__isnull=True)
+        .exclude(author_id__in=author_ids)
         .annotate(
             like_count=Count('likes', distinct=True),
             comment_count=Count('comments', distinct=True),

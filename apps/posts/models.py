@@ -27,6 +27,13 @@ class Post(models.Model):
         upload_to='posts/images/',
         blank=True,
     )
+    group = models.ForeignKey(
+        'groups.Group',
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+        related_name='posts',
+    )
     repost_of = models.ForeignKey(
         'self',
         on_delete=models.CASCADE,
