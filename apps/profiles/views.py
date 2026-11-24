@@ -7,6 +7,8 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
 
 from apps.posts.api import _post_queryset, serialize_post
 from apps.posts.models import Post
@@ -145,6 +147,8 @@ def _profile_response(request, user):
     return JsonResponse(data)
 
 
+@api_view(['GET', 'PATCH', 'POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['GET', 'PATCH', 'POST'])
 def profile_api(request, username):
@@ -201,6 +205,8 @@ def profile_api(request, username):
     return _profile_response(request, user)
 
 
+@api_view(['POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['POST'])
 def connections_api(request, username):

@@ -117,6 +117,35 @@ class GroupApiTests(TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertFalse(Post.objects.filter(pk=post_id).exists())
 
+    def test_group_admin_can_edit_posts_but_regular_members_cannot(self):
+        GroupMember.objects.create(group=self.group, user=self.member)
+        regular = User.objects.create_user(username='regular', password='test-password')
+        GroupMember.objects.create(group=self.group, user=regular)
+        post = Post.objects.create(
+            author=self.member,
+            group=self.group,
+            title='Original',
+        )
+        post_url = reverse('post_detail_api', args=[post.pk])
+
+        self.client.force_login(regular)
+        denied = self.client.patch(
+            post_url,
+            data=json.dumps({'title': 'Changed by admin'}),
+            content_type='application/json',
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        self.client.force_login(self.owner)
+        edited = self.client.patch(
+            post_url,
+            data=json.dumps({'title': 'Changed by admin'}),
+            content_type='application/json',
+        )
+        self.assertEqual(edited.status_code, 200)
+        post.refresh_from_db()
+        self.assertEqual(post.title, 'Changed by admin')
+
     def test_group_post_images_are_only_served_to_members(self):
         GroupMember.objects.create(group=self.group, user=self.member)
         with tempfile.TemporaryDirectory() as media_root:
@@ -131,7 +160,11 @@ class GroupApiTests(TestCase):
                 self.client.force_login(self.outsider)
                 self.assertEqual(self.client.get(image_url).status_code, 403)
                 self.client.force_login(self.member)
-                self.assertEqual(self.client.get(image_url).status_code, 200)
+                image_response = self.client.get(image_url)
+                try:
+                    self.assertEqual(image_response.status_code, 200)
+                finally:
+                    image_response.close()
 
     def test_group_settings_are_owner_only(self):
         self.client.force_login(self.member)

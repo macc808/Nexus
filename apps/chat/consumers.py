@@ -35,6 +35,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             'message': event['message'],
         })
 
+    async def chat_event(self, event):
+        await self.send_json(event['payload'])
+
     @database_sync_to_async
     def is_participant(self, conversation_id, user_id):
         return ChatParticipant.objects.filter(

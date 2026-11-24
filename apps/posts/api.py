@@ -8,7 +8,10 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
 
+from apps.groups.models import GroupMember
 from apps.profiles.models import Follow, FriendRequest
 
 from .forms import PostForm
@@ -102,6 +105,24 @@ def _can_view_post(user, post):
     )
 
 
+def _can_manage_post(user, post):
+    if post.author_id == user.pk:
+        return True
+    return bool(
+        post.group_id
+        and (
+            post.group.owner_id == user.pk
+            or GroupMember.objects.filter(
+                group_id=post.group_id,
+                user=user,
+                role=GroupMember.Role.ADMIN,
+            ).exists()
+        )
+    )
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 @require_http_methods(['GET'])
 def post_image_api(request, post_id):
     post = get_object_or_404(Post, pk=post_id)
@@ -118,6 +139,8 @@ def post_image_api(request, post_id):
     return response
 
 
+@api_view(['GET', 'POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['GET', 'POST'])
 def posts_api(request):
@@ -159,6 +182,7 @@ def posts_api(request):
                 serialize_post(post) for post in recommendations
             ],
             'username': request.user.username,
+            'is_admin': request.user.is_staff,
             'friend_requests': [
                 {'username': friend_request.sender.username}
                 for friend_request in FriendRequest.objects.filter(
@@ -197,6 +221,76 @@ def posts_api(request):
     )
 
 
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([AllowAny])
+@ensure_csrf_cookie
+@require_http_methods(['PATCH', 'DELETE'])
+def post_detail_api(request, post_id):
+    auth_error = _require_user(request)
+    if auth_error:
+        return auth_error
+    post = get_object_or_404(Post.objects.select_related('group'), pk=post_id)
+    if not _can_view_post(request.user, post):
+        return JsonResponse(
+            {'error': 'Join the community to access this post.'},
+            status=403,
+        )
+    if not _can_manage_post(request.user, post):
+        return JsonResponse(
+            {'error': 'Only the author or a community admin can manage this post.'},
+            status=403,
+        )
+
+    if request.method == 'DELETE':
+        if post.image:
+            post.image.delete(save=False)
+        post.delete()
+        return JsonResponse({'deleted': True})
+
+    if request.content_type == 'application/json':
+        data, error = _read_json(request)
+        if error:
+            return error
+        files = None
+        allowed_fields = {'title', 'text'}
+    elif request.content_type.startswith('multipart/form-data'):
+        data = request.POST.dict()
+        files = request.FILES
+        allowed_fields = {'title', 'text'}
+        if set(files) - {'image'}:
+            return JsonResponse(
+                {'error': 'One or more uploaded fields are not allowed.'},
+                status=400,
+            )
+    else:
+        return JsonResponse(
+            {'error': 'Send post changes as JSON or multipart form data.'},
+            status=415,
+        )
+    if data.keys() - allowed_fields:
+        return JsonResponse(
+            {'error': 'One or more post fields cannot be changed.'},
+            status=400,
+        )
+
+    form_data = {'title': post.title, 'text': post.text}
+    form_data.update(data)
+    form = PostForm(form_data, files, instance=post)
+    if not form.is_valid():
+        return JsonResponse({'errors': form.errors.get_json_data()}, status=400)
+
+    previous_image = post.image.name if post.image else ''
+    uploaded_image = files.get('image') if files else None
+    updated_post = form.save()
+    if uploaded_image and previous_image and previous_image != updated_post.image.name:
+        updated_post.image.storage.delete(previous_image)
+    return JsonResponse({
+        'post': serialize_post(_post_queryset(request.user).get(pk=updated_post.pk)),
+    })
+
+
+@api_view(['POST', 'DELETE'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['POST', 'DELETE'])
 def post_like_api(request, post_id):
@@ -218,6 +312,8 @@ def post_like_api(request, post_id):
     })
 
 
+@api_view(['GET', 'POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['GET', 'POST'])
 def post_comments_api(request, post_id):
@@ -269,6 +365,8 @@ def post_comments_api(request, post_id):
     )
 
 
+@api_view(['POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['POST'])
 def post_repost_api(request, post_id):

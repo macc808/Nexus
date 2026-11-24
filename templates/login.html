@@ -7,12 +7,13 @@
     <h1>Login</h1>
     <form method="post">
       {% csrf_token %}
+      <input type="hidden" name="next" value="{{ next_url }}">
       {{ form.as_p }}
       <button type="submit" class="primary-btn">Sign in</button>
     </form>
     <p class="helper-text">
       Don’t have an account?
-      <a href="{% url 'register' %}">Create one here</a>.
+      <a href="{% url 'register' %}{% if next_url %}?next={{ next_url|urlencode }}{% endif %}">Create one here</a>.
     </p>
   </section>
 {% endblock %}

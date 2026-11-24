@@ -1,13 +1,35 @@
+from urllib.parse import urlsplit
+
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.db.models import Count
 from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from apps.posts.forms import PostForm
 from apps.posts.models import Post
 from apps.profiles.models import Follow, FriendRequest
+
+
+def _safe_next_url(request):
+    next_url = request.POST.get('next') or request.GET.get('next', '')
+    if not next_url:
+        return ''
+    allowed_hosts = {request.get_host()}
+    allowed_hosts.update(
+        urlsplit(origin).netloc
+        for origin in settings.CSRF_TRUSTED_ORIGINS
+    )
+    if url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts=allowed_hosts,
+        require_https=request.is_secure(),
+    ):
+        return next_url
+    return ''
 
 
 @login_required(login_url='login')
@@ -61,32 +83,43 @@ def home(request):
 
 
 def login_view(request):
+    next_url = _safe_next_url(request)
     if request.method == 'POST':
         form = AuthenticationForm(request, data=request.POST)
         if form.is_valid():
             user = form.get_user()
             login(request, user)
-            return redirect('home')
+            return redirect(next_url or 'home')
     else:
         form = AuthenticationForm()
 
-    return render(request, 'login.html', {'form': form})
+    return render(
+        request,
+        'login.html',
+        {'form': form, 'next_url': next_url},
+    )
 
 
 def register_view(request):
+    next_url = _safe_next_url(request)
     if request.method == 'POST':
         form = UserCreationForm(request.POST)
         if form.is_valid():
             user = form.save()
             login(request, user)
             messages.success(request, 'Account created successfully.')
-            return redirect('home')
+            return redirect(next_url or 'home')
     else:
         form = UserCreationForm()
 
-    return render(request, 'register.html', {'form': form})
+    return render(
+        request,
+        'register.html',
+        {'form': form, 'next_url': next_url},
+    )
 
 
 def logout_view(request):
+    next_url = _safe_next_url(request)
     logout(request)
-    return redirect('login')
+    return redirect(next_url or 'login')

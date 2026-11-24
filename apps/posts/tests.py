@@ -65,6 +65,35 @@ class PostsApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('title', response.json()['errors'])
 
+    def test_authors_can_edit_and_delete_posts_but_others_cannot(self):
+        post = Post.objects.create(
+            author=self.alice,
+            title='Original title',
+            text='Original text',
+        )
+        self.client.force_login(self.alice)
+        edited = self.client.patch(
+            reverse('post_detail_api', args=[post.pk]),
+            data=json.dumps({'title': 'Updated title', 'text': 'Updated text'}),
+            content_type='application/json',
+        )
+        self.assertEqual(edited.status_code, 200)
+        post.refresh_from_db()
+        self.assertEqual(post.title, 'Updated title')
+        self.assertEqual(post.text, 'Updated text')
+
+        self.client.force_login(self.bob)
+        self.assertEqual(
+            self.client.delete(reverse('post_detail_api', args=[post.pk])).status_code,
+            403,
+        )
+        self.client.force_login(self.alice)
+        self.assertEqual(
+            self.client.delete(reverse('post_detail_api', args=[post.pk])).status_code,
+            200,
+        )
+        self.assertFalse(Post.objects.filter(pk=post.pk).exists())
+
     def test_home_composer_has_title_body_and_image_upload_fields(self):
         self.client.force_login(self.alice)
 

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 
 const djangoOrigin = `${window.location.protocol}//${window.location.hostname}:8000`
-const djangoLoginUrl = `${djangoOrigin}/login/`
-const djangoRegisterUrl = `${djangoOrigin}/register/`
+const frontendReturnQuery = `?next=${encodeURIComponent(window.location.origin)}`
+const djangoLoginUrl = `${djangoOrigin}/login/${frontendReturnQuery}`
+const djangoRegisterUrl = `${djangoOrigin}/register/${frontendReturnQuery}`
+const djangoLogoutUrl = `${djangoOrigin}/logout/${frontendReturnQuery}`
 
 function getUsernameFromPath() {
   const match = window.location.pathname.match(/^\/profiles\/([^/]+)\/?$/)
@@ -49,23 +51,207 @@ async function apiRequest(path, options = {}) {
     ? await response.json()
     : { error: `The server returned an unexpected response (${response.status}).` }
   if (!response.ok) {
-    const formErrors = data.errors
-      ? Object.values(data.errors)
-          .flat()
-          .map((item) => item.message)
-          .join(' ')
-      : ''
-    throw new Error(formErrors || data.error || 'The request could not be completed.')
+    const errors = data.errors || data
+    const formErrors = Object.values(errors)
+      .flatMap((items) => (Array.isArray(items) ? items : [items]))
+      .map((item) => (typeof item === 'string' ? item : item.message || ''))
+      .filter(Boolean)
+      .join(' ')
+    throw new Error(
+      data.error || data.detail || formErrors || 'The request could not be completed.',
+    )
   }
   return data
 }
 
-function PostCard({ post, isAuthenticated, onRepost, onDelete }) {
+function NotificationsLink({ authenticated = false }) {
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [loadError, setLoadError] = useState('')
+
+  useEffect(() => {
+    if (!authenticated) return undefined
+    let active = true
+    const refresh = () => {
+      apiRequest('/api/notifications/')
+        .then((data) => {
+          if (active) {
+            setUnreadCount(data.unread_count)
+            setLoadError('')
+          }
+        })
+        .catch((error) => {
+          if (active) setLoadError(error.message)
+        })
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 30000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [authenticated])
+
+  return (
+    <>
+      <a href="/notifications/">
+        Notifications
+        {unreadCount > 0 && <span className="notification-badge">{unreadCount}</span>}
+      </a>
+      {loadError && <span className="nav-error" role="status">{loadError}</span>}
+    </>
+  )
+}
+
+function ReviewPanel({ targetType, targetId, isAuthenticated }) {
+  const [opened, setOpened] = useState(false)
+  const [reviewData, setReviewData] = useState(null)
+  const [rating, setRating] = useState('5')
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const targetKey = targetType === 'post' ? 'post_id' : 'group_id'
+
+  async function loadReviews() {
+    const data = await apiRequest(`/api/reviews/?${targetKey}=${targetId}`)
+    setReviewData(data)
+    const ownReview = data.viewer_review
+    setRating(String(ownReview?.rating || 5))
+    setText(ownReview?.text || '')
+  }
+
+  async function toggleReviews() {
+    if (opened) {
+      setOpened(false)
+      return
+    }
+    setError('')
+    try {
+      await loadReviews()
+      setOpened(true)
+    } catch (loadError) {
+      setError(loadError.message)
+    }
+  }
+
+  async function submitReview(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await apiRequest('/api/reviews/', {
+        method: 'POST',
+        body: JSON.stringify({
+          [targetKey]: targetId,
+          rating: Number(rating),
+          text,
+        }),
+      })
+      await loadReviews()
+    } catch (saveError) {
+      setError(saveError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeReview() {
+    setBusy(true)
+    setError('')
+    try {
+      await apiRequest(`/api/reviews/${reviewData.viewer_review_id}/`, {
+        method: 'DELETE',
+      })
+      await loadReviews()
+    } catch (removeError) {
+      setError(removeError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const ownReview = reviewData?.viewer_review
+
+  return (
+    <section className="review-panel">
+      <button className="text-button" type="button" onClick={toggleReviews}>
+        {opened ? 'Hide reviews' : `Reviews${reviewData ? ` · ${reviewData.count}` : ''}`}
+      </button>
+      {error && <p className="inline-notice" role="alert">{error}</p>}
+      {opened && reviewData && (
+        <div className="review-content">
+          <p className="review-summary">
+            {reviewData.count
+              ? `Average ${Number(reviewData.average_rating).toFixed(1)} / 5 · ${reviewData.count} review${reviewData.count === 1 ? '' : 's'}`
+              : 'No reviews yet.'}
+          </p>
+          {reviewData.reviews.map((review) => (
+            <article className="review-item" key={review.id}>
+              <strong>{review.username}</strong>
+              <span>{review.rating}/5</span>
+              {review.text && <p>{review.text}</p>}
+            </article>
+          ))}
+          {isAuthenticated ? (
+            <form className="review-form" onSubmit={submitReview}>
+              <label>
+                Your rating
+                <select value={rating} onChange={(event) => setRating(event.target.value)}>
+                  {[5, 4, 3, 2, 1].map((value) => (
+                    <option key={value} value={value}>{value} / 5</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Review (optional)
+                <textarea
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                  rows="3"
+                  maxLength="2000"
+                />
+              </label>
+              <div className="form-actions">
+                <button className="button button-outline" disabled={busy}>
+                  {ownReview ? 'Update review' : 'Submit review'}
+                </button>
+                {ownReview && (
+                  <button
+                    className="text-button moderation-remove"
+                    type="button"
+                    disabled={busy}
+                    onClick={removeReview}
+                  >
+                    Remove review
+                  </button>
+                )}
+              </div>
+            </form>
+          ) : (
+            <a href={djangoLoginUrl}>Sign in to leave a review.</a>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function PostCard({
+  post,
+  isAuthenticated,
+  canManage = false,
+  onRepost,
+  onDeleted,
+}) {
   const [currentPost, setCurrentPost] = useState(post)
   const [comments, setComments] = useState(null)
   const [commentText, setCommentText] = useState('')
   const [commentError, setCommentError] = useState('')
   const [working, setWorking] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editTitle, setEditTitle] = useState(post.title)
+  const [editText, setEditText] = useState(post.text)
+  const [editImage, setEditImage] = useState(null)
+  const [deleted, setDeleted] = useState(false)
 
   async function toggleLike() {
     if (!isAuthenticated) return
@@ -127,6 +313,45 @@ function PostCard({ post, isAuthenticated, onRepost, onDelete }) {
     }
   }
 
+  async function saveEdit(event) {
+    event.preventDefault()
+    setWorking(true)
+    setCommentError('')
+    try {
+      const formData = new FormData()
+      formData.append('title', editTitle)
+      formData.append('text', editText)
+      if (editImage) formData.append('image', editImage)
+      const result = await apiRequest(`/api/posts/${post.id}/`, {
+        method: 'PATCH',
+        body: formData,
+      })
+      setCurrentPost((current) => ({ ...current, ...result.post }))
+      setEditImage(null)
+      setEditing(false)
+    } catch (editError) {
+      setCommentError(editError.message)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function deletePost() {
+    setWorking(true)
+    setCommentError('')
+    try {
+      await apiRequest(`/api/posts/${post.id}/`, { method: 'DELETE' })
+      setDeleted(true)
+      onDeleted?.(post.id)
+    } catch (deleteError) {
+      setCommentError(deleteError.message)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  if (deleted) return null
+
   return (
     <article className="post">
       {currentPost.repost_of && (
@@ -137,19 +362,64 @@ function PostCard({ post, isAuthenticated, onRepost, onDelete }) {
           <strong>{post.author}</strong>
         </a>
         <time dateTime={post.created_at}>{formatDate(post.created_at)}</time>
-        {onDelete && (
-          <button
-            className="text-button"
-            type="button"
-            onClick={() => onDelete(currentPost.id)}
-          >
-            Remove
-          </button>
+        {canManage && (
+          <div className="post-management">
+            <button
+              className="action-button"
+              type="button"
+              disabled={working}
+              onClick={() => setEditing((current) => !current)}
+            >
+              {editing ? 'Cancel edit' : 'Edit'}
+            </button>
+            <button
+              className="action-button action-button-danger"
+              type="button"
+              disabled={working}
+              onClick={deletePost}
+            >
+              Delete
+            </button>
+          </div>
         )}
       </div>
-      {currentPost.title && <h3 className="post-title">{currentPost.title}</h3>}
-      {currentPost.text && <p>{currentPost.text}</p>}
-      {currentPost.repost_of && (
+      {editing && (
+        <form className="post-edit-form" onSubmit={saveEdit}>
+          <label>
+            Title
+            <input
+              value={editTitle}
+              onChange={(event) => setEditTitle(event.target.value)}
+              maxLength="300"
+              required
+            />
+          </label>
+          <label>
+            Body text
+            <textarea
+              value={editText}
+              onChange={(event) => setEditText(event.target.value)}
+              rows="4"
+              maxLength="5000"
+            />
+          </label>
+          <label>
+            Replace photo (optional)
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(event) => setEditImage(event.target.files?.[0] || null)}
+            />
+          </label>
+          {editImage && <span className="muted">{editImage.name}</span>}
+          <button className="button button-primary" disabled={working}>
+            {working ? 'Saving…' : 'Save changes'}
+          </button>
+        </form>
+      )}
+      {!editing && currentPost.title && <h3 className="post-title">{currentPost.title}</h3>}
+      {!editing && currentPost.text && <p>{currentPost.text}</p>}
+      {!editing && currentPost.repost_of && (
         <div className="reposted-post">
           <strong>{currentPost.repost_of.author}</strong>
           {currentPost.repost_of.title && (
@@ -166,7 +436,7 @@ function PostCard({ post, isAuthenticated, onRepost, onDelete }) {
           )}
         </div>
       )}
-      {!currentPost.repost_of && currentPost.media_url && (
+      {!editing && !currentPost.repost_of && currentPost.media_url && (
         currentPost.post_type === 'video' ? (
           <video className="post-media" controls src={currentPost.media_url}>
             Your browser does not support video playback.
@@ -175,7 +445,7 @@ function PostCard({ post, isAuthenticated, onRepost, onDelete }) {
           <img className="post-media" src={currentPost.media_url} alt="Post media" />
         )
       )}
-      {!currentPost.repost_of && currentPost.link_url && (
+      {!editing && !currentPost.repost_of && currentPost.link_url && (
         <a
           className="post-link"
           href={currentPost.link_url}
@@ -187,18 +457,22 @@ function PostCard({ post, isAuthenticated, onRepost, onDelete }) {
       )}
       <div className="post-actions">
         <button
-          className={currentPost.liked_by_viewer ? 'text-button is-liked' : 'text-button'}
+          className={currentPost.liked_by_viewer ? 'action-button like-button is-liked' : 'action-button like-button'}
           type="button"
           onClick={toggleLike}
           disabled={working || !isAuthenticated}
+          aria-label={currentPost.liked_by_viewer ? 'Unlike post' : 'Like post'}
         >
-          {currentPost.liked_by_viewer ? 'Liked' : 'Like'} · {currentPost.like_count}
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M20.8 4.8a5.4 5.4 0 0 0-7.6 0L12 6l-1.2-1.2a5.4 5.4 0 0 0-7.6 7.6l1.2 1.2L12 21l7.6-7.4 1.2-1.2a5.4 5.4 0 0 0 0-7.6Z" />
+          </svg>
+          <span>{currentPost.like_count}</span>
         </button>
-        <button className="text-button" type="button" onClick={toggleComments}>
+        <button className="action-button" type="button" onClick={toggleComments}>
           Comments · {currentPost.comment_count}
         </button>
         {isAuthenticated && !currentPost.group && (
-          <button className="text-button" type="button" onClick={repost}>
+          <button className="action-button" type="button" onClick={repost}>
             Repost
           </button>
         )}
@@ -230,7 +504,470 @@ function PostCard({ post, isAuthenticated, onRepost, onDelete }) {
           )}
         </div>
       )}
+      <ReviewPanel
+        targetType="post"
+        targetId={post.id}
+        isAuthenticated={isAuthenticated}
+      />
     </article>
+  )
+}
+
+function NotificationsPage() {
+  const [notifications, setNotifications] = useState([])
+  const [friendInvitations, setFriendInvitations] = useState([])
+  const [preferences, setPreferences] = useState(null)
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [activeTab, setActiveTab] = useState('activity')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const loadPage = useCallback(async () => {
+    const [notificationData, preferenceData] = await Promise.all([
+      apiRequest('/api/notifications/'),
+      apiRequest('/api/notifications/preferences/'),
+    ])
+    setNotifications(notificationData.notifications)
+    setFriendInvitations(notificationData.friend_invitations)
+    setUnreadCount(notificationData.unread_count)
+    setPreferences(preferenceData)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      apiRequest('/api/notifications/'),
+      apiRequest('/api/notifications/preferences/'),
+    ])
+      .then(([notificationData, preferenceData]) => {
+        if (!active) return
+        setNotifications(notificationData.notifications)
+        setFriendInvitations(notificationData.friend_invitations)
+        setUnreadCount(notificationData.unread_count)
+        setPreferences(preferenceData)
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError.message)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function updatePreference(event) {
+    const { name, checked } = event.target
+    setError('')
+    try {
+      const updated = await apiRequest('/api/notifications/preferences/', {
+        method: 'PATCH',
+        body: JSON.stringify({ [name]: checked }),
+      })
+      setPreferences(updated)
+    } catch (updateError) {
+      setError(updateError.message)
+    }
+  }
+
+  async function changeNotification(id, method) {
+    setError('')
+    try {
+      await apiRequest(`/api/notifications/${id}/`, { method })
+      await loadPage()
+    } catch (changeError) {
+      setError(changeError.message)
+    }
+  }
+
+  async function markAllRead() {
+    setError('')
+    try {
+      await apiRequest('/api/notifications/', { method: 'POST' })
+      await loadPage()
+    } catch (changeError) {
+      setError(changeError.message)
+    }
+  }
+
+  async function respondToInvitation(requestId, action) {
+    setError('')
+    try {
+      await apiRequest(`/api/notifications/friend-invitations/${requestId}/`, {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      })
+      await loadPage()
+    } catch (actionError) {
+      setError(actionError.message)
+    }
+  }
+
+  return (
+    <main className="profile-page social-page">
+      <header className="site-header">
+        <a className="site-brand" href="/">Nexus</a>
+        <nav aria-label="Account">
+          <a href="/">News feed</a>
+          <a href="/communities/">Communities</a>
+          <a href="/chats/">Chats</a>
+          <a href="/notifications/">Notifications</a>
+        </nav>
+      </header>
+      {error && (
+        <div className="notice notice-error" role="alert">
+          {error} <a href={djangoLoginUrl}>Sign in</a>
+        </div>
+      )}
+      <div className="section-heading">
+        <div>
+          <h1>Notifications</h1>
+          <p className="muted">{unreadCount} unread</p>
+        </div>
+        <button
+          className="button button-outline"
+          type="button"
+          onClick={markAllRead}
+          disabled={!unreadCount}
+        >
+          Mark all read
+        </button>
+      </div>
+      <div className="notification-layout">
+        <section className="content-card notification-list">
+          <div className="notification-tabs" role="tablist" aria-label="Notifications">
+            <button
+              className={activeTab === 'activity' ? 'notification-tab is-active' : 'notification-tab'}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'activity'}
+              onClick={() => setActiveTab('activity')}
+            >
+              Activity
+            </button>
+            <button
+              className={activeTab === 'invitations' ? 'notification-tab is-active' : 'notification-tab'}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'invitations'}
+              onClick={() => setActiveTab('invitations')}
+            >
+              Friend invitations · {friendInvitations.length}
+            </button>
+          </div>
+          {loading ? (
+            <p className="muted">Loading…</p>
+          ) : activeTab === 'activity' && notifications.length ? (
+            notifications.map((notification) => (
+              <article
+                className={notification.is_read ? 'notification-item' : 'notification-item is-unread'}
+                key={notification.id}
+              >
+                <div>
+                  <strong>{notification.actor || 'Nexus'}</strong>
+                  <p>{notification.message}</p>
+                  <time dateTime={notification.created_at}>
+                    {new Date(notification.created_at).toLocaleString()}
+                  </time>
+                </div>
+                <div className="notification-actions">
+                  {!notification.is_read && (
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => changeNotification(notification.id, 'PATCH')}
+                    >
+                      Mark read
+                    </button>
+                  )}
+                  <button
+                    className="text-button moderation-remove"
+                    type="button"
+                    onClick={() => changeNotification(notification.id, 'DELETE')}
+                  >
+                    Remove
+                  </button>
+                  {notification.target_type === 'conversation' && (
+                    <a href={`/chats/?conversation=${notification.target_id}`}>Open chat</a>
+                  )}
+                  {notification.kind === 'friend_request' && notification.actor && (
+                    <a href={`/profiles/${encodeURIComponent(notification.actor)}/`}>View profile</a>
+                  )}
+                  {notification.target_type === 'post' && <a href="/">Open feed</a>}
+                </div>
+              </article>
+            ))
+          ) : activeTab === 'invitations' && friendInvitations.length ? (
+            friendInvitations.map((invitation) => (
+              <article className="friend-invitation" key={invitation.id}>
+                <div>
+                  <a href={`/profiles/${encodeURIComponent(invitation.username)}/`}>
+                    {invitation.username}
+                  </a>
+                  <span>wants to be your friend</span>
+                  <time dateTime={invitation.created_at}>
+                    {new Date(invitation.created_at).toLocaleString()}
+                  </time>
+                </div>
+                <div className="friend-invitation-actions">
+                  <button
+                    className="button button-primary"
+                    type="button"
+                    onClick={() => respondToInvitation(invitation.id, 'accept')}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    className="button button-outline"
+                    type="button"
+                    onClick={() => respondToInvitation(invitation.id, 'reject')}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </article>
+            ))
+          ) : (
+            <p className="empty-state">
+              {activeTab === 'invitations'
+                ? 'No pending friend invitations.'
+                : 'You’re all caught up.'}
+            </p>
+          )}
+        </section>
+        {preferences && (
+          <section className="content-card notification-preferences">
+            <h2>Notification settings</h2>
+            {[
+              ['friend_requests', 'Friend requests'],
+              ['likes', 'Likes'],
+              ['comments', 'Comments'],
+            ].map(([field, label]) => (
+              <label className="preference-toggle" key={field}>
+                <input
+                  type="checkbox"
+                  name={field}
+                  checked={preferences[field]}
+                  onChange={updatePreference}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </section>
+        )}
+      </div>
+    </main>
+  )
+}
+
+function AdminPage() {
+  const [users, setUsers] = useState([])
+  const [content, setContent] = useState({
+    posts: [],
+    groups: [],
+    reviews: [],
+    comments: [],
+  })
+  const [search, setSearch] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  const loadAdminData = useCallback(async (searchTerm = '') => {
+    const query = searchTerm ? `?search=${encodeURIComponent(searchTerm)}` : ''
+    const [userData, contentData] = await Promise.all([
+      apiRequest(`/api/admin/users/${query}`),
+      apiRequest('/api/admin/content/'),
+    ])
+    setUsers(userData.users)
+    setContent(contentData)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      apiRequest('/api/admin/users/'),
+      apiRequest('/api/admin/content/'),
+    ])
+      .then(([userData, contentData]) => {
+        if (!active) return
+        setUsers(userData.users)
+        setContent(contentData)
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError.message)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function toggleAccount(user) {
+    setError('')
+    try {
+      await apiRequest(`/api/admin/users/${user.id}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: !user.is_active }),
+      })
+      await loadAdminData()
+    } catch (actionError) {
+      setError(actionError.message)
+    }
+  }
+
+  async function removeContent(type, id) {
+    setError('')
+    try {
+      await apiRequest(`/api/admin/${type}/${id}/`, { method: 'DELETE' })
+      await loadAdminData()
+    } catch (actionError) {
+      setError(actionError.message)
+    }
+  }
+
+  async function searchUsers(event) {
+    event.preventDefault()
+    setLoading(true)
+    try {
+      await loadAdminData(search)
+    } catch (loadError) {
+      setError(loadError.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <main className="profile-page social-page">
+      <header className="site-header">
+        <a className="site-brand" href="/">Nexus</a>
+        <nav aria-label="Account">
+          <a href="/">News feed</a>
+          <a href="/notifications/">Notifications</a>
+        </nav>
+      </header>
+      <h1>Administration</h1>
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      {loading ? (
+        <p className="muted">Loading…</p>
+      ) : (
+        <>
+          <section className="content-card admin-section">
+            <h2>Users</h2>
+            <form className="admin-search" onSubmit={searchUsers}>
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search username or email"
+                aria-label="Search users"
+              />
+              <button className="button button-outline">Search</button>
+            </form>
+            <div className="admin-list">
+              {users.map((user) => (
+                <article className="admin-row" key={user.id}>
+                  <div>
+                    <strong>{user.username}</strong>
+                    <span>{user.email || 'No email'} · {user.posts_count} posts</span>
+                  </div>
+                  <button
+                    className={user.is_active ? 'button button-outline' : 'button button-primary'}
+                    disabled={user.is_staff}
+                    type="button"
+                    onClick={() => toggleAccount(user)}
+                  >
+                    {user.is_active ? 'Suspend' : 'Restore'}
+                  </button>
+                </article>
+              ))}
+            </div>
+          </section>
+          <section className="content-card admin-section">
+            <h2>Communities</h2>
+            <div className="admin-list">
+              {content.groups.map((group) => (
+                <article className="admin-row" key={group.id}>
+                  <div>
+                    <strong>{group.name}</strong>
+                    <span>by {group.owner} · {group.member_count} members</span>
+                  </div>
+                  <button
+                    className="button button-outline moderation-remove"
+                    type="button"
+                    onClick={() => removeContent('groups', group.id)}
+                  >
+                    Remove
+                  </button>
+                </article>
+              ))}
+            </div>
+          </section>
+          <section className="content-card admin-section">
+            <h2>Posts</h2>
+            <div className="admin-list">
+              {content.posts.map((post) => (
+                <article className="admin-row" key={post.id}>
+                  <div>
+                    <strong>{post.title || 'Untitled post'}</strong>
+                    <span>by {post.author}{post.group ? ` · ${post.group}` : ''}</span>
+                  </div>
+                  <button
+                    className="button button-outline moderation-remove"
+                    type="button"
+                    onClick={() => removeContent('posts', post.id)}
+                  >
+                    Remove
+                  </button>
+                </article>
+              ))}
+            </div>
+          </section>
+          <section className="content-card admin-section">
+            <h2>Comments</h2>
+            <div className="admin-list">
+              {content.comments.map((comment) => (
+                <article className="admin-row" key={comment.id}>
+                  <div>
+                    <strong>{comment.post} · {comment.author}</strong>
+                    <span>{comment.text}</span>
+                  </div>
+                  <button
+                    className="button button-outline moderation-remove"
+                    type="button"
+                    onClick={() => removeContent('comments', comment.id)}
+                  >
+                    Remove
+                  </button>
+                </article>
+              ))}
+            </div>
+          </section>
+          <section className="content-card admin-section">
+            <h2>Reviews</h2>
+            <div className="admin-list">
+              {content.reviews.map((review) => (
+                <article className="admin-row" key={review.id}>
+                  <div>
+                    <strong>{review.rating}/5 · {review.target}</strong>
+                    <span>by {review.username}{review.text ? ` · ${review.text}` : ''}</span>
+                  </div>
+                  <button
+                    className="button button-outline moderation-remove"
+                    type="button"
+                    onClick={() => removeContent('reviews', review.id)}
+                  >
+                    Remove
+                  </button>
+                </article>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+    </main>
   )
 }
 
@@ -386,8 +1123,9 @@ function ProfilePage() {
         <nav aria-label="Account">
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
+          <NotificationsLink authenticated={isAuthenticated} />
           {isOwner ? (
-            <a href={`${djangoOrigin}/logout/`}>Log out</a>
+            <a href={djangoLogoutUrl}>Log out</a>
           ) : (
             <>
               <a href={djangoLoginUrl}>Sign in</a>
@@ -575,6 +1313,7 @@ function ProfilePage() {
                 key={post.id}
                 post={post}
                 isAuthenticated={isAuthenticated}
+                canManage={isOwner}
               />
             ))
           ) : (
@@ -619,6 +1358,7 @@ function FeedPage() {
   const [requestWorking, setRequestWorking] = useState('')
   const [composerOpen, setComposerOpen] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   async function loadFeed() {
     setLoading(true)
@@ -677,6 +1417,7 @@ function FeedPage() {
       setTitle('')
       setText('')
       setImageAttachment(null)
+      setNotice('Post published.')
       if (imageInputRef.current) imageInputRef.current.value = ''
       setComposerOpen(false)
       if (feed) {
@@ -719,12 +1460,14 @@ function FeedPage() {
         <nav aria-label="Account">
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
+          <NotificationsLink authenticated={Boolean(feed?.username)} />
           {feed?.username ? (
             <>
               <a href={`/profiles/${encodeURIComponent(feed.username)}/`}>
                 {feed.username}
               </a>
-              <a href={`${djangoOrigin}/logout/`}>Log out</a>
+              {feed.is_admin && <a href="/admin-tools/">Admin</a>}
+              <a href={djangoLogoutUrl}>Log out</a>
             </>
           ) : (
             <>
@@ -738,7 +1481,7 @@ function FeedPage() {
       <div className="feed-heading">
         <div>
           <h1>News feed</h1>
-          <p>Updates from you and your connections.</p>
+          <p>Discover posts from across Nexus.</p>
         </div>
         <div className="feed-controls">
           <button
@@ -765,6 +1508,7 @@ function FeedPage() {
           {!feed && <a href={djangoLoginUrl}>Sign in to view your feed</a>}
         </div>
       )}
+      {notice && <p className="notice notice-success" role="status">{notice}</p>}
 
       {feed && (
         <>
@@ -796,35 +1540,6 @@ function FeedPage() {
               ))}
             </section>
           )}
-          <div className="feed-columns">
-          <section className="content-card post-list">
-            <div className="section-heading">
-              <h2>Recent posts</h2>
-              <span>{feed.posts.length}</span>
-            </div>
-            {loading ? (
-              <p className="empty-state">Loading your feed…</p>
-            ) : feed.posts.length ? (
-              feed.posts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  isAuthenticated
-                  onRepost={(repost) => {
-                    setFeed((current) => ({
-                      ...current,
-                      posts: [repost, ...current.posts],
-                    }))
-                  }}
-                />
-              ))
-            ) : (
-              <p className="empty-state">
-                No posts in your feed yet. Follow someone or add friends to see their updates.
-              </p>
-            )}
-          </section>
-          </div>
           <section className="content-card recommendation-list">
             <div className="section-heading">
               <h2>Recommended posts</h2>
@@ -836,6 +1551,16 @@ function FeedPage() {
                   key={post.id}
                   post={post}
                   isAuthenticated
+                  canManage={post.author === feed.username}
+                  onRepost={() => loadFeed()}
+                  onDeleted={(postId) => {
+                    setFeed((current) => ({
+                      ...current,
+                      recommendations: current.recommendations.filter(
+                        (item) => item.id !== postId,
+                      ),
+                    }))
+                  }}
                 />
               ))
             ) : (
@@ -1071,19 +1796,6 @@ function CommunitiesPage() {
     }
   }
 
-  async function removeGroupPost(postId) {
-    setError('')
-    try {
-      await apiRequest(
-        `/api/groups/${encodeURIComponent(slug)}/posts/${postId}/`,
-        { method: 'DELETE' },
-      )
-      setPosts((current) => current.filter((post) => post.id !== postId))
-    } catch (actionError) {
-      setError(actionError.message)
-    }
-  }
-
   async function moderateMember(action, username) {
     await changeMembership(action, username)
   }
@@ -1095,7 +1807,8 @@ function CommunitiesPage() {
         <nav aria-label="Account">
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
-          <a href={djangoOrigin}>News feed</a>
+          <NotificationsLink authenticated={Boolean(groupData || groups.length)} />
+          <a href="/">News feed</a>
         </nav>
       </header>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
@@ -1252,14 +1965,20 @@ function CommunitiesPage() {
                     key={post.id}
                     post={post}
                     isAuthenticated
-                    onDelete={
+                    canManage={
                       groupData.group.is_admin
                       || post.author === groupData.group.viewer_username
-                        ? removeGroupPost
-                        : undefined
                     }
+                    onDeleted={(postId) => {
+                      setPosts((current) => current.filter((item) => item.id !== postId))
+                    }}
                   />
                 )) : <p className="empty-state">No posts yet. Start the conversation.</p>}
+                <ReviewPanel
+                  targetType="group"
+                  targetId={groupData.group.id}
+                  isAuthenticated
+                />
               </>
             )}
             {!groupData.group.is_member && (
@@ -1332,6 +2051,18 @@ function ChatsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [connectionStatus, setConnectionStatus] = useState('Connecting…')
+  const [messageMenu, setMessageMenu] = useState(null)
+  const [replyTarget, setReplyTarget] = useState(null)
+  const [editingMessageId, setEditingMessageId] = useState(null)
+  const [editText, setEditText] = useState('')
+  const [forwardMessage, setForwardMessage] = useState(null)
+  const [forwardConversationId, setForwardConversationId] = useState('')
+  const [gifPickerOpen, setGifPickerOpen] = useState(false)
+  const [gifQuery, setGifQuery] = useState('')
+  const [gifs, setGifs] = useState([])
+  const [gifLoading, setGifLoading] = useState(false)
+  const [gifError, setGifError] = useState('')
+  const [selectedGif, setSelectedGif] = useState(null)
   const attachmentInput = useRef(null)
 
   useEffect(() => {
@@ -1360,7 +2091,14 @@ function ChatsPage() {
     const syncMessages = async () => {
       try {
         const data = await apiRequest(`/api/chats/${conversationId}/messages/`)
-        if (active) setMessages((current) => mergeMessages(current, data.messages))
+        if (active) {
+          setMessages(data.messages)
+          setConversations((current) => current.map((conversation) => (
+            conversation.id === conversationId
+              ? { ...conversation, unread_count: 0 }
+              : conversation
+          )))
+        }
       } catch (loadError) {
         if (active) setError(loadError.message)
       }
@@ -1378,6 +2116,14 @@ function ChatsPage() {
       const payload = JSON.parse(event.data)
       if (payload.type === 'message' && active) {
         setMessages((current) => mergeMessages(current, [payload.message]))
+      } else if (payload.type === 'message_updated' && active) {
+        setMessages((current) => current.map((message) => (
+          message.id === payload.message.id ? payload.message : message
+        )))
+      } else if (payload.type === 'message_deleted' && active) {
+        setMessages((current) => current.filter(
+          (message) => message.id !== payload.message_id,
+        ))
       }
     }
     return () => {
@@ -1388,6 +2134,129 @@ function ChatsPage() {
   }, [conversationId])
 
   const activeConversation = conversations.find((item) => item.id === conversationId)
+
+  function showMessageMenu(message, event) {
+    event.preventDefault()
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const left = Math.max(
+      8,
+      Math.min(event.clientX || bounds.right, window.innerWidth - 228),
+    )
+    const top = Math.max(
+      8,
+      Math.min(event.clientY || bounds.bottom, window.innerHeight - 320),
+    )
+    setMessageMenu({ message, left, top })
+  }
+
+  function replaceMessage(updatedMessage) {
+    setMessages((current) => current.map((message) => (
+      message.id === updatedMessage.id ? updatedMessage : message
+    )))
+    setConversations((current) => current.map((conversation) => (
+      conversation.id === conversationId
+      && conversation.last_message?.id === updatedMessage.id
+        ? { ...conversation, last_message: updatedMessage }
+        : conversation
+    )))
+  }
+
+  async function toggleReaction(message, emoji) {
+    setError('')
+    const currentReaction = message.reactions.find(
+      (reaction) => reaction.emoji === emoji,
+    )
+    const reacted = !currentReaction?.users.includes(viewerUsername)
+    try {
+      const data = await apiRequest(
+        `/api/chats/${conversationId}/messages/${message.id}/reactions/`,
+        { method: 'POST', body: JSON.stringify({ emoji, reacted }) },
+      )
+      replaceMessage(data.message)
+      setMessageMenu(null)
+    } catch (actionError) {
+      setError(actionError.message)
+    }
+  }
+
+  async function removeMessage(message, scope) {
+    setError('')
+    try {
+      if (scope === 'everyone') {
+        await apiRequest(
+          `/api/chats/${conversationId}/messages/${message.id}/`,
+          { method: 'DELETE' },
+        )
+        setMessages((current) => current.filter((item) => item.id !== message.id))
+      } else {
+        await apiRequest(
+          `/api/chats/${conversationId}/messages/${message.id}/hide/`,
+          { method: 'POST' },
+        )
+        setMessages((current) => current.filter((item) => item.id !== message.id))
+      }
+      setMessageMenu(null)
+      const data = await apiRequest('/api/chats/')
+      setConversations(data.conversations)
+    } catch (actionError) {
+      setError(actionError.message)
+    }
+  }
+
+  async function saveMessageEdit(event) {
+    event.preventDefault()
+    if (!editingMessageId) return
+    setError('')
+    try {
+      const data = await apiRequest(
+        `/api/chats/${conversationId}/messages/${editingMessageId}/`,
+        { method: 'PATCH', body: JSON.stringify({ text: editText }) },
+      )
+      replaceMessage(data.message)
+      setEditingMessageId(null)
+      setEditText('')
+    } catch (actionError) {
+      setError(actionError.message)
+    }
+  }
+
+  async function forwardSelectedMessage(event) {
+    event.preventDefault()
+    if (!forwardMessage || !forwardConversationId) return
+    setError('')
+    try {
+      await apiRequest(
+        `/api/chats/${conversationId}/messages/${forwardMessage.id}/forward/`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ conversation_id: Number(forwardConversationId) }),
+        },
+      )
+      setForwardMessage(null)
+      setForwardConversationId('')
+      const data = await apiRequest('/api/chats/')
+      setConversations(data.conversations)
+    } catch (actionError) {
+      setError(actionError.message)
+    }
+  }
+
+  async function searchGifs(event) {
+    event.preventDefault()
+    setGifError('')
+    setGifLoading(true)
+    try {
+      const data = await apiRequest(
+        `/api/chats/gifs/?q=${encodeURIComponent(gifQuery.trim())}`,
+      )
+      setGifs(data.gifs)
+    } catch (searchError) {
+      setGifError(searchError.message)
+      setGifs([])
+    } finally {
+      setGifLoading(false)
+    }
+  }
 
   async function startConversation(event, kind) {
     event.preventDefault()
@@ -1416,6 +2285,8 @@ function ChatsPage() {
     const formData = new FormData()
     formData.append('text', messageText)
     if (attachment) formData.append('attachment', attachment)
+    if (replyTarget) formData.append('reply_to', String(replyTarget.id))
+    if (selectedGif) formData.append('gif_url', selectedGif.url)
     try {
       const result = await apiRequest(
         `/api/chats/${conversationId}/messages/`,
@@ -1423,7 +2294,9 @@ function ChatsPage() {
       )
       setMessages((current) => mergeMessages(current, [result.message]))
       setMessageText('')
+      setReplyTarget(null)
       setAttachment(null)
+      setSelectedGif(null)
       if (attachmentInput.current) attachmentInput.current.value = ''
       const list = await apiRequest('/api/chats/')
       setConversations(list.conversations)
@@ -1439,7 +2312,8 @@ function ChatsPage() {
         <nav aria-label="Account">
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
-          <a href={djangoOrigin}>News feed</a>
+          <NotificationsLink authenticated={Boolean(viewerUsername)} />
+          <a href="/">News feed</a>
         </nav>
       </header>
       <div className="section-heading chat-page-heading">
@@ -1492,12 +2366,21 @@ function ChatsPage() {
             <div className="conversation-list">
               {conversations.map((conversation) => (
                 <a
-                  className={conversation.id === conversationId ? 'conversation-link is-active' : 'conversation-link'}
+                  className={[
+                    'conversation-link',
+                    conversation.id === conversationId && 'is-active',
+                    conversation.unread_count > 0 && 'has-unread',
+                  ].filter(Boolean).join(' ')}
                   href={`/chats/?conversation=${conversation.id}`}
                   key={conversation.id}
                 >
                   <strong>{conversation.name}</strong>
                   <span>{conversation.last_message?.text || conversation.last_message?.attachment_name || 'No messages yet'}</span>
+                  {conversation.unread_count > 0 && (
+                    <span className="unread-chat-badge">
+                      {conversation.unread_count} unread
+                    </span>
+                  )}
                 </a>
               ))}
             </div>
@@ -1519,12 +2402,68 @@ function ChatsPage() {
                   <article
                     className={message.sender === viewerUsername ? 'chat-message is-mine' : 'chat-message'}
                     key={message.id}
+                    onContextMenu={(event) => showMessageMenu(message, event)}
                   >
                     <div className="message-meta">
                       <strong>{message.sender}</strong>
                       <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
                     </div>
-                    {message.text && <p>{message.text}</p>}
+                    <button
+                      className="message-menu-trigger"
+                      type="button"
+                      aria-label={`Actions for message from ${message.sender}`}
+                      onClick={(event) => showMessageMenu(message, event)}
+                    >
+                      ⋯
+                    </button>
+                    {message.forwarded_from && (
+                      <p className="forwarded-label">
+                        Forwarded from {message.forwarded_from}
+                      </p>
+                    )}
+                    {message.reply_to && (
+                      <blockquote className="message-reply-preview">
+                        <strong>{message.reply_to.sender}</strong>
+                        <span>
+                          {message.reply_to.text
+                            || message.reply_to.attachment_name
+                            || (message.reply_to.gif_url ? 'GIF' : 'Message')}
+                        </span>
+                      </blockquote>
+                    )}
+                    {editingMessageId === message.id ? (
+                      <form className="message-edit-form" onSubmit={saveMessageEdit}>
+                        <textarea
+                          aria-label="Edit message"
+                          value={editText}
+                          onChange={(event) => setEditText(event.target.value)}
+                          maxLength="5000"
+                          autoFocus
+                        />
+                        <div>
+                          <button className="button button-primary">Save</button>
+                          <button
+                            className="button button-outline"
+                            type="button"
+                            onClick={() => setEditingMessageId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      message.text && <p>{message.text}</p>
+                    )}
+                    {message.edited_at && <small className="message-edited-label">edited</small>}
+                    {message.gif_url && (
+                      <img
+                        className="message-gif"
+                        src={message.gif_url}
+                        alt="GIF"
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
                     {message.attachment_url && (
                       message.attachment_type.startsWith('image/') ? (
                         <a href={message.attachment_url} target="_blank" rel="noreferrer">
@@ -1540,10 +2479,125 @@ function ChatsPage() {
                         </a>
                       )
                     )}
+                    {message.reactions.length > 0 && (
+                      <div className="message-reactions" aria-label="Message reactions">
+                        {message.reactions.map((reaction) => (
+                          <button
+                            className={reaction.users.includes(viewerUsername) ? 'message-reaction is-selected' : 'message-reaction'}
+                            key={reaction.emoji}
+                            type="button"
+                            aria-label={`${reaction.emoji}, ${reaction.count} reactions`}
+                            onClick={() => toggleReaction(message, reaction.emoji)}
+                          >
+                            {reaction.emoji} {reaction.count}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </article>
                 ))}
                 {!messages.length && <p className="empty-state">Send the first message.</p>}
               </div>
+              {messageMenu && (
+                <div
+                  className="message-menu-backdrop"
+                  onClick={() => setMessageMenu(null)}
+                  onContextMenu={(event) => event.preventDefault()}
+                >
+                  <div
+                    className="message-context-menu"
+                    style={{ left: messageMenu.left, top: messageMenu.top }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <div className="message-menu-reactions">
+                      {['👍', '❤️', '😂', '😮', '😢', '🔥'].map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          aria-label={`React with ${emoji}`}
+                          onClick={() => toggleReaction(messageMenu.message, emoji)}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyTarget(messageMenu.message)
+                        setMessageMenu(null)
+                      }}
+                    >
+                      Reply
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForwardMessage(messageMenu.message)
+                        setForwardConversationId('')
+                        setMessageMenu(null)
+                      }}
+                    >
+                      Forward
+                    </button>
+                    {messageMenu.message.sender === viewerUsername && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMessageId(messageMenu.message.id)
+                            setEditText(messageMenu.message.text)
+                            setMessageMenu(null)
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="message-menu-danger"
+                          type="button"
+                          onClick={() => removeMessage(messageMenu.message, 'everyone')}
+                        >
+                          Delete for everyone
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className="message-menu-danger"
+                      type="button"
+                      onClick={() => removeMessage(messageMenu.message, 'self')}
+                    >
+                      Delete for me
+                    </button>
+                  </div>
+                </div>
+              )}
+              {forwardMessage && (
+                <form className="forward-message-form" onSubmit={forwardSelectedMessage}>
+                  <label>
+                    Forward to
+                    <select
+                      value={forwardConversationId}
+                      onChange={(event) => setForwardConversationId(event.target.value)}
+                      required
+                    >
+                      <option value="">Select a conversation</option>
+                      {conversations.map((conversation) => (
+                        <option key={conversation.id} value={conversation.id}>
+                          {conversation.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button className="button button-primary">Forward message</button>
+                  <button
+                    className="button button-outline"
+                    type="button"
+                    onClick={() => setForwardMessage(null)}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
               <form className="message-compose" onSubmit={sendMessage}>
                 {attachment && (
                   <div className="selected-attachment">
@@ -1554,6 +2608,95 @@ function ChatsPage() {
                     }}>Remove</button>
                   </div>
                 )}
+                {selectedGif && (
+                  <div className="selected-gif">
+                    <img
+                      src={selectedGif.preview_url}
+                      alt="Selected GIF"
+                      referrerPolicy="no-referrer"
+                    />
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => setSelectedGif(null)}
+                    >
+                      Remove GIF
+                    </button>
+                  </div>
+                )}
+                {replyTarget && (
+                  <div className="reply-compose-preview">
+                    <div>
+                      <strong>Replying to {replyTarget.sender}</strong>
+                      <span>
+                        {replyTarget.text
+                          || replyTarget.attachment_name
+                          || (replyTarget.gif_url ? 'GIF' : 'Message')}
+                      </span>
+                    </div>
+                    <button
+                      className="text-button"
+                      type="button"
+                      aria-label="Cancel reply"
+                      onClick={() => setReplyTarget(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+                {gifPickerOpen && (
+                  <div className="gif-picker">
+                    <div className="gif-search-form">
+                      <input
+                        aria-label="Search GIFs"
+                        value={gifQuery}
+                        onChange={(event) => setGifQuery(event.target.value)}
+                        placeholder="Search GIFs…"
+                        maxLength="80"
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' && gifQuery.trim()) {
+                            searchGifs(event)
+                          }
+                        }}
+                      />
+                      <button
+                        className="button button-primary"
+                        type="button"
+                        disabled={gifLoading || !gifQuery.trim()}
+                        onClick={searchGifs}
+                      >
+                        {gifLoading ? 'Searching…' : 'Search'}
+                      </button>
+                    </div>
+                    {gifError && <p className="notice notice-error" role="alert">{gifError}</p>}
+                    <div className="gif-results">
+                      {gifs.map((gif) => (
+                        <button
+                          key={gif.id || gif.url}
+                          type="button"
+                          title={gif.title}
+                          onClick={() => {
+                            setSelectedGif(gif)
+                            setGifPickerOpen(false)
+                            setAttachment(null)
+                            if (attachmentInput.current) attachmentInput.current.value = ''
+                          }}
+                        >
+                          <img
+                            src={gif.preview_url}
+                            alt={gif.title}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    {!gifLoading && !gifError && gifs.length === 0 && (
+                      <p className="muted">Search GIPHY to find a GIF.</p>
+                    )}
+                    <small className="gif-attribution">Powered by GIPHY</small>
+                  </div>
+                )}
                 <div className="message-compose-row">
                   <label className="attachment-picker">
                     <span aria-label="Attach a file">＋</span>
@@ -1561,9 +2704,20 @@ function ChatsPage() {
                       ref={attachmentInput}
                       type="file"
                       accept=".7z,.avi,.csv,.doc,.docx,.gif,.jpeg,.jpg,.m4v,.mkv,.mov,.mp3,.mp4,.pdf,.png,.ppt,.pptx,.txt,.webm,.webp,.xls,.xlsx,.zip"
-                      onChange={(event) => setAttachment(event.target.files?.[0] || null)}
+                      onChange={(event) => {
+                        setAttachment(event.target.files?.[0] || null)
+                        if (event.target.files?.[0]) setSelectedGif(null)
+                      }}
                     />
                   </label>
+                  <button
+                    className="gif-picker-toggle"
+                    type="button"
+                    aria-expanded={gifPickerOpen}
+                    onClick={() => setGifPickerOpen((open) => !open)}
+                  >
+                    GIF
+                  </button>
                   <input
                     aria-label="Message"
                     value={messageText}
@@ -1571,7 +2725,10 @@ function ChatsPage() {
                     placeholder="Write a message…"
                     maxLength="5000"
                   />
-                  <button className="button button-primary" disabled={!messageText.trim() && !attachment}>
+                  <button
+                    className="button button-primary"
+                    disabled={!messageText.trim() && !attachment && !selectedGif}
+                  >
                     Send
                   </button>
                 </div>
@@ -1591,6 +2748,12 @@ function ChatsPage() {
 }
 
 function App() {
+  if (window.location.pathname === '/notifications' || window.location.pathname === '/notifications/') {
+    return <NotificationsPage />
+  }
+  if (window.location.pathname === '/admin-tools' || window.location.pathname === '/admin-tools/') {
+    return <AdminPage />
+  }
   if (/^\/profiles\/[^/]+\/?$/.test(window.location.pathname)) {
     return <ProfilePage />
   }

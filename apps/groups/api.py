@@ -8,6 +8,8 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
 
 from apps.posts.api import _post_queryset, _require_user, serialize_post
 from apps.posts.forms import PostForm
@@ -70,6 +72,8 @@ def _serialize_group(group, viewer):
     }
 
 
+@api_view(['GET', 'POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['GET', 'POST'])
 def groups_api(request):
@@ -109,6 +113,8 @@ def groups_api(request):
     return JsonResponse({'group': _serialize_group(group, request.user)}, status=201)
 
 
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['GET', 'PATCH', 'DELETE'])
 def group_detail_api(request, slug):
@@ -156,6 +162,8 @@ def group_detail_api(request, slug):
     return JsonResponse({'group': _serialize_group(group, request.user)})
 
 
+@api_view(['POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['POST'])
 def group_membership_api(request, slug):
@@ -222,6 +230,8 @@ def group_membership_api(request, slug):
     return JsonResponse({'group': _serialize_group(group, request.user)})
 
 
+@api_view(['GET', 'POST'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['GET', 'POST'])
 def group_posts_api(request, slug):
@@ -259,6 +269,8 @@ def group_posts_api(request, slug):
     )
 
 
+@api_view(['DELETE'])
+@permission_classes([AllowAny])
 @ensure_csrf_cookie
 @require_http_methods(['DELETE'])
 def group_post_detail_api(request, slug, post_id):
