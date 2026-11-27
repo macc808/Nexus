@@ -99,7 +99,7 @@ class PostsApiTests(TestCase):
     def test_home_composer_has_title_body_and_image_upload_fields(self):
         self.client.force_login(self.alice)
 
-        response = self.client.get(reverse('home'))
+        response = self.client.get(reverse('legacy_home'))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Title')

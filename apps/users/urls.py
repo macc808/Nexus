@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import path, re_path
 
 from apps.posts.api import (
     post_comments_api,
@@ -39,13 +39,14 @@ from apps.users.admin_api import (
     AdminUsersApi,
 )
 
-from .views import home, login_view, logout_view, register_view
+from .views import frontend_app, home, login_view, logout_view, register_view
 
 urlpatterns = [
-    path('', home, name='home'),
+    path('', frontend_app, name='home'),
     path('login/', login_view, name='login'),
     path('register/', register_view, name='register'),
     path('logout/', logout_view, name='logout'),
+    path('legacy/', home, name='legacy_home'),
     path('post/create/', create_post, name='create_post'),
     path('profile/<str:username>/', profile_view, name='profile'),
     path('api/profiles/<str:username>/', profile_api, name='profile_api'),
@@ -153,5 +154,10 @@ urlpatterns = [
         'api/admin/reviews/<int:review_id>/',
         AdminReviewModerationApi.as_view(),
         name='admin_review_moderation_api',
+    ),
+    re_path(
+        r'^(?:profiles/[^/]+|communities(?:/[^/]+)?|chats|notifications|admin-tools)/?$',
+        frontend_app,
+        name='react_app',
     ),
 ]

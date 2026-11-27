@@ -26,6 +26,8 @@ Open the Vite URL printed in the terminal for the React news feed. Visit
 Django at `http://127.0.0.1:8000/login/` or
 `http://127.0.0.1:8000/register/`; the React app uses that Django session.
 Vite proxies `/api` and WebSocket `/ws` requests to Django during development.
+On Render, build the frontend before `collectstatic`; Django serves the built
+React app at `/` and its client-side routes, while WhiteNoise serves its assets.
 
 The current MVP supports editable profile details, friend requests, following,
 titled text/photo posts with author editing and deletion, likes, comments,

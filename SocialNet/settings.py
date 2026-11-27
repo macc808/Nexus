@@ -165,6 +165,9 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
+FRONTEND_BUILD_DIR = BASE_DIR / 'frontend' / 'dist'
+if FRONTEND_BUILD_DIR.is_dir():
+    STATICFILES_DIRS.append(FRONTEND_BUILD_DIR)
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'

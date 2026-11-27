@@ -6,12 +6,20 @@ from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.db.models import Count
+from django.http import FileResponse, Http404
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from apps.posts.forms import PostForm
 from apps.posts.models import Post
 from apps.profiles.models import Follow, FriendRequest
+
+
+def frontend_app(request):
+    index_path = settings.FRONTEND_BUILD_DIR / 'index.html'
+    if not index_path.is_file():
+        raise Http404('React build not found. Build frontend before deployment.')
+    return FileResponse(index_path.open('rb'), content_type='text/html')
 
 
 def _safe_next_url(request):
@@ -68,7 +76,7 @@ def home(request):
             post = form.save(commit=False)
             post.author = request.user
             post.save()
-            return redirect('home')
+            return redirect('legacy_home')
 
     return render(
         request,

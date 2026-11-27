@@ -1,5 +1,8 @@
+import tempfile
+from pathlib import Path
+
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.groups.models import Group
@@ -7,6 +10,28 @@ from apps.posts.models import Post, PostComment
 from apps.reviews.models import Review
 
 User = get_user_model()
+
+
+class ReactFrontendTests(TestCase):
+    def test_root_and_react_routes_serve_the_built_frontend(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'index.html').write_text(
+                '<div id="root">React app</div>',
+                encoding='utf-8',
+            )
+            with override_settings(FRONTEND_BUILD_DIR=Path(directory)):
+                for url in ('/', '/chats/', '/communities/example/', '/profiles/alice/'):
+                    with self.subTest(url=url):
+                        response = self.client.get(url)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertContains(response, 'React app')
+
+    def test_root_returns_404_when_frontend_build_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with override_settings(FRONTEND_BUILD_DIR=Path(directory)):
+                response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 404)
 
 
 class AdminApiTests(TestCase):

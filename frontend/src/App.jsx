@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import './App.css'
 
-const djangoOrigin = `${window.location.protocol}//${window.location.hostname}:8000`
+const djangoOrigin = import.meta.env.DEV
+  ? `${window.location.protocol}//${window.location.hostname}:8000`
+  : window.location.origin
 const frontendReturnQuery = `?next=${encodeURIComponent(window.location.origin)}`
 const djangoLoginUrl = `${djangoOrigin}/login/${frontendReturnQuery}`
 const djangoRegisterUrl = `${djangoOrigin}/register/${frontendReturnQuery}`
