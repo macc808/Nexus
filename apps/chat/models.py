@@ -14,6 +14,7 @@ class Conversation(models.Model):
 
     kind = models.CharField(max_length=10, choices=Kind.choices)
     name = models.CharField(max_length=100, blank=True, default='')
+    avatar = models.ImageField(upload_to='chats/groups/', blank=True)
     direct_key = models.CharField(max_length=100, blank=True, default='')
     participants = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
@@ -50,6 +51,7 @@ class ChatParticipant(models.Model):
     )
     joined_at = models.DateTimeField(auto_now_add=True)
     last_read_at = models.DateTimeField(null=True, blank=True)
+    is_muted = models.BooleanField(default=False)
 
     class Meta:
         constraints = [

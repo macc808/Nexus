@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import './App.css'
 
 const djangoOrigin = `${window.location.protocol}//${window.location.hostname}:8000`
@@ -26,6 +27,250 @@ function formatDate(value) {
     month: 'long',
     day: 'numeric',
   })
+}
+
+function ImagePreview({
+  src,
+  alt,
+  className = '',
+  triggerClassName = '',
+  referrerPolicy,
+}) {
+  const [isOpen, setIsOpen] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [imageSize, setImageSize] = useState(null)
+  const [viewportSize, setViewportSize] = useState({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  })
+  const [isPanning, setIsPanning] = useState(false)
+  const viewerRef = useRef(null)
+  const panRef = useRef(null)
+  const suppressClickRef = useRef(false)
+  const suppressClickTimerRef = useRef(null)
+
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setIsOpen(false)
+    }
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const updateViewportSize = () => {
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      })
+    }
+    const zoomWithWheel = (event) => {
+      event.preventDefault()
+      setZoom((current) => Math.min(
+        8,
+        Math.max(0.25, current * (event.deltaY < 0 ? 1.15 : 1 / 1.15)),
+      ))
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    window.addEventListener('resize', updateViewportSize)
+    viewerRef.current?.addEventListener('wheel', zoomWithWheel, { passive: false })
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+      window.removeEventListener('resize', updateViewportSize)
+      viewerRef.current?.removeEventListener('wheel', zoomWithWheel)
+    }
+  }, [isOpen])
+
+  const fitScale = imageSize
+    ? Math.min(
+      1,
+      Math.max(viewportSize.width - 48, 1) / imageSize.width,
+      Math.max(viewportSize.height - 48, 1) / imageSize.height,
+    )
+    : 1
+  const imageWidth = imageSize
+    ? Math.round(imageSize.width * fitScale * zoom)
+    : null
+  const imageHeight = imageSize
+    ? Math.round(imageSize.height * fitScale * zoom)
+    : null
+
+  function changeZoom(amount) {
+    setZoom((current) => Math.min(8, Math.max(0.25, current * amount)))
+  }
+
+  function startPanning(event) {
+    if (
+      zoom <= 1
+      || event.button !== 0
+      || !event.target.closest('.image-viewer-image')
+      || !viewerRef.current
+    ) {
+      return
+    }
+    event.preventDefault()
+    panRef.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      scrollLeft: viewerRef.current.scrollLeft,
+      scrollTop: viewerRef.current.scrollTop,
+      moved: false,
+    }
+  }
+
+  function movePanning(event) {
+    if (
+      !panRef.current
+      || panRef.current.pointerId !== event.pointerId
+      || !viewerRef.current
+    ) return
+    const deltaX = panRef.current.x - event.clientX
+    const deltaY = panRef.current.y - event.clientY
+    if (!panRef.current.moved && Math.max(Math.abs(deltaX), Math.abs(deltaY)) < 3) {
+      return
+    }
+    if (!panRef.current.moved) {
+      panRef.current.moved = true
+      viewerRef.current.setPointerCapture(event.pointerId)
+      setIsPanning(true)
+    }
+    viewerRef.current.scrollLeft = (
+      panRef.current.scrollLeft + deltaX
+    )
+    viewerRef.current.scrollTop = (
+      panRef.current.scrollTop + deltaY
+    )
+  }
+
+  function stopPanning(event) {
+    if (!panRef.current || panRef.current.pointerId !== event.pointerId) return
+    const wasDragged = panRef.current.moved
+    panRef.current = null
+    if (viewerRef.current?.hasPointerCapture(event.pointerId)) {
+      viewerRef.current.releasePointerCapture(event.pointerId)
+    }
+    setIsPanning(false)
+    if (event.type === 'pointerup' && wasDragged) {
+      suppressClickRef.current = true
+      window.clearTimeout(suppressClickTimerRef.current)
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressClickRef.current = false
+      }, 0)
+    } else if (event.type === 'pointercancel') {
+      suppressClickRef.current = false
+    }
+  }
+
+  function handleViewerClick(event) {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false
+      window.clearTimeout(suppressClickTimerRef.current)
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (event.target === event.currentTarget) setIsOpen(false)
+  }
+
+  return (
+    <>
+      <button
+        className={`image-preview-trigger ${triggerClassName}`}
+        type="button"
+        aria-label={`View image: ${alt || 'image'}`}
+        onClick={() => {
+          setZoom(1)
+          setImageSize(null)
+          setViewportSize({
+            width: window.innerWidth,
+            height: window.innerHeight,
+          })
+          setIsOpen(true)
+        }}
+      >
+        <img
+          className={className}
+          src={src}
+          alt={alt}
+          referrerPolicy={referrerPolicy}
+        />
+      </button>
+      {isOpen && createPortal(
+        <div
+          className={isPanning ? 'image-viewer-backdrop is-panning' : 'image-viewer-backdrop'}
+          ref={viewerRef}
+          onPointerDown={startPanning}
+          onPointerMove={movePanning}
+          onPointerUp={stopPanning}
+          onPointerCancel={stopPanning}
+          onLostPointerCapture={stopPanning}
+          onClick={handleViewerClick}
+        >
+          <div
+            className={zoom > 1 ? 'image-viewer-dialog is-zoomed' : 'image-viewer-dialog'}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Image preview: ${alt || 'image'}`}
+            style={{
+              width: Math.max(viewportSize.width - 48, (imageWidth || 0) + 48),
+              height: Math.max(viewportSize.height - 48, (imageHeight || 0) + 48),
+            }}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setIsOpen(false)
+            }}
+          >
+            <button
+              className="image-viewer-close"
+              type="button"
+              aria-label="Close image preview"
+              autoFocus
+              onClick={() => setIsOpen(false)}
+            >
+              ×
+            </button>
+            <div className="image-viewer-controls">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                disabled={zoom <= 0.25}
+                onClick={() => changeZoom(1 / 1.25)}
+              >
+                −
+              </button>
+              <span>{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                disabled={zoom >= 8}
+                onClick={() => changeZoom(1.25)}
+              >
+                +
+              </button>
+            </div>
+            <img
+              className="image-viewer-image"
+              src={src}
+              alt={alt}
+              referrerPolicy={referrerPolicy}
+              style={imageSize ? {
+                width: imageWidth,
+                height: imageHeight,
+                maxWidth: 'none',
+                maxHeight: 'none',
+              } : undefined}
+              onLoad={(event) => {
+                setImageSize({
+                  width: event.currentTarget.naturalWidth,
+                  height: event.currentTarget.naturalHeight,
+                })
+              }}
+            />
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  )
 }
 
 async function apiRequest(path, options = {}) {
@@ -427,7 +672,10 @@ function PostCard({
           )}
           {currentPost.repost_of.text && <p>{currentPost.repost_of.text}</p>}
           {currentPost.repost_of.media_url && (
-            <img src={currentPost.repost_of.media_url} alt="Shared post media" />
+            <ImagePreview
+              src={currentPost.repost_of.media_url}
+              alt="Shared post media"
+            />
           )}
           {currentPost.repost_of.link_url && (
             <a href={currentPost.repost_of.link_url} target="_blank" rel="noreferrer">
@@ -442,7 +690,11 @@ function PostCard({
             Your browser does not support video playback.
           </video>
         ) : (
-          <img className="post-media" src={currentPost.media_url} alt="Post media" />
+          <ImagePreview
+            className="post-media"
+            src={currentPost.media_url}
+            alt="Post media"
+          />
         )
       )}
       {!editing && !currentPost.repost_of && currentPost.link_url && (
@@ -1139,11 +1391,22 @@ function ProfilePage() {
 
       <section className="profile-card" aria-labelledby="profile-name">
         <div className="cover-image">
-          {profile.cover_url && <img src={profile.cover_url} alt="" />}
+          {profile.cover_url && (
+            <ImagePreview
+              src={profile.cover_url}
+              alt={`${profile.username}'s cover photo`}
+              triggerClassName="cover-image-preview"
+            />
+          )}
         </div>
         <div className="profile-identity">
           {profile.avatar_url ? (
-            <img className="avatar" src={profile.avatar_url} alt="" />
+            <ImagePreview
+              className="avatar"
+              src={profile.avatar_url}
+              alt={`${profile.username}'s profile photo`}
+              triggerClassName="avatar-preview-trigger"
+            />
           ) : (
             <div className="avatar avatar-placeholder" aria-hidden="true">
               {initials}
@@ -1542,9 +1805,41 @@ function FeedPage() {
           )}
           <section className="content-card recommendation-list">
             <div className="section-heading">
+              <h2>Latest posts</h2>
+              <span>{Math.min(feed.posts.length, 2)}</span>
+            </div>
+            <p className="muted">
+              Up to two newest posts from you, your friends, and accounts you follow.
+            </p>
+            {feed.posts.length ? (
+              feed.posts.slice(0, 2).map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  isAuthenticated
+                  canManage={post.author === feed.username}
+                  onRepost={() => loadFeed()}
+                  onDeleted={(postId) => {
+                    setFeed((current) => ({
+                      ...current,
+                      posts: current.posts.filter((item) => item.id !== postId),
+                    }))
+                  }}
+                />
+              ))
+            ) : (
+              <p className="empty-state">No posts from your network yet.</p>
+            )}
+          </section>
+          <section className="content-card recommendation-list">
+            <div className="section-heading">
               <h2>Recommended posts</h2>
               <span>{feed.recommendations.length}</span>
             </div>
+            <p className="muted">
+              Up to 10 non-community posts from authors other than you, your
+              friends, or followed accounts, ranked by likes, comments, then newest.
+            </p>
             {feed.recommendations.length ? (
               feed.recommendations.map((post) => (
                 <PostCard
@@ -2036,6 +2331,25 @@ function mergeMessages(current, incoming) {
   return [...byId.values()].sort((first, second) => first.id - second.id)
 }
 
+function SharedContentSummary({ sharedContent }) {
+  return (
+    <section className="group-shared-content">
+      <h3>Shared content</h3>
+      {[
+        ['Photos', sharedContent.photos],
+        ['Videos', sharedContent.videos],
+        ['Files', sharedContent.files],
+        ['GIFs', sharedContent.gifs],
+      ].map(([label, count]) => (
+        <div className="group-shared-content-row" key={label}>
+          <span>{label}</span>
+          <strong>{count}</strong>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 function ChatsPage() {
   const conversationId = Number(
     new URLSearchParams(window.location.search).get('conversation'),
@@ -2043,9 +2357,30 @@ function ChatsPage() {
   const [conversations, setConversations] = useState([])
   const [viewerUsername, setViewerUsername] = useState('')
   const [messages, setMessages] = useState([])
-  const [username, setUsername] = useState('')
   const [chatName, setChatName] = useState('')
-  const [participants, setParticipants] = useState('')
+  const [directModalOpen, setDirectModalOpen] = useState(false)
+  const [directUserQuery, setDirectUserQuery] = useState('')
+  const [directUserResults, setDirectUserResults] = useState([])
+  const [directUserSearchLoading, setDirectUserSearchLoading] = useState(false)
+  const [directUserSearchError, setDirectUserSearchError] = useState('')
+  const [selectedDirectUser, setSelectedDirectUser] = useState(null)
+  const [groupModalOpen, setGroupModalOpen] = useState(false)
+  const [groupUserQuery, setGroupUserQuery] = useState('')
+  const [groupUserResults, setGroupUserResults] = useState([])
+  const [groupUserSearchLoading, setGroupUserSearchLoading] = useState(false)
+  const [groupUserSearchError, setGroupUserSearchError] = useState('')
+  const [selectedGroupUsers, setSelectedGroupUsers] = useState([])
+  const [groupSettingsOpen, setGroupSettingsOpen] = useState(false)
+  const [groupSettingsLoading, setGroupSettingsLoading] = useState(false)
+  const [groupSettingsSaving, setGroupSettingsSaving] = useState(false)
+  const [groupSettingsError, setGroupSettingsError] = useState('')
+  const [groupInfo, setGroupInfo] = useState(null)
+  const [directChatInfo, setDirectChatInfo] = useState(null)
+  const [groupNameDraft, setGroupNameDraft] = useState('')
+  const [groupAvatarFile, setGroupAvatarFile] = useState(null)
+  const [groupMemberQuery, setGroupMemberQuery] = useState('')
+  const [groupMemberResults, setGroupMemberResults] = useState([])
+  const [groupMemberLoading, setGroupMemberLoading] = useState(false)
   const [messageText, setMessageText] = useState('')
   const [attachment, setAttachment] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -2064,6 +2399,91 @@ function ChatsPage() {
   const [gifError, setGifError] = useState('')
   const [selectedGif, setSelectedGif] = useState(null)
   const attachmentInput = useRef(null)
+  const groupAvatarInput = useRef(null)
+
+  useEffect(() => {
+    const query = directUserQuery.trim()
+    if (!directModalOpen || !query) return undefined
+
+    let active = true
+    const timer = window.setTimeout(() => {
+      setDirectUserSearchLoading(true)
+      apiRequest(`/api/chats/users/?q=${encodeURIComponent(query)}`)
+        .then((data) => {
+          if (active) setDirectUserResults(data.users)
+        })
+        .catch((searchError) => {
+          if (active) {
+            setDirectUserResults([])
+            setDirectUserSearchError(searchError.message)
+          }
+        })
+        .finally(() => {
+          if (active) setDirectUserSearchLoading(false)
+        })
+    }, 250)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [directModalOpen, directUserQuery])
+
+  useEffect(() => {
+    const query = groupUserQuery.trim()
+    if (!groupModalOpen || !query) return undefined
+
+    let active = true
+    const timer = window.setTimeout(() => {
+      setGroupUserSearchLoading(true)
+      apiRequest(`/api/chats/users/?q=${encodeURIComponent(query)}`)
+        .then((data) => {
+          if (active) setGroupUserResults(data.users)
+        })
+        .catch((searchError) => {
+          if (active) {
+            setGroupUserResults([])
+            setGroupUserSearchError(searchError.message)
+          }
+        })
+        .finally(() => {
+          if (active) setGroupUserSearchLoading(false)
+        })
+    }, 250)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [groupModalOpen, groupUserQuery])
+
+  useEffect(() => {
+    const query = groupMemberQuery.trim()
+    if (!groupSettingsOpen || !query) return undefined
+
+    let active = true
+    const timer = window.setTimeout(() => {
+      setGroupMemberLoading(true)
+      apiRequest(`/api/chats/users/?q=${encodeURIComponent(query)}`)
+        .then((data) => {
+          if (active) setGroupMemberResults(data.users)
+        })
+        .catch((searchError) => {
+          if (active) {
+            setGroupMemberResults([])
+            setGroupSettingsError(searchError.message)
+          }
+        })
+        .finally(() => {
+          if (active) setGroupMemberLoading(false)
+        })
+    }, 250)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [groupSettingsOpen, groupMemberQuery])
 
   useEffect(() => {
     let active = true
@@ -2134,6 +2554,9 @@ function ChatsPage() {
   }, [conversationId])
 
   const activeConversation = conversations.find((item) => item.id === conversationId)
+  const availableGroupUsers = groupUserResults.filter(
+    (user) => !selectedGroupUsers.some((selected) => selected.id === user.id),
+  )
 
   function showMessageMenu(message, event) {
     event.preventDefault()
@@ -2263,11 +2686,11 @@ function ChatsPage() {
     setError('')
     try {
       const body = kind === 'direct'
-        ? { kind, username: username.trim() }
+        ? { kind, username: selectedDirectUser?.username || '' }
         : {
             kind,
             name: chatName.trim(),
-            participants: participants.split(',').map((item) => item.trim()).filter(Boolean),
+            participants: selectedGroupUsers.map((user) => user.username),
           }
       const result = await apiRequest('/api/chats/', {
         method: 'POST',
@@ -2275,7 +2698,177 @@ function ChatsPage() {
       })
       window.location.href = `/chats/?conversation=${result.conversation.id}`
     } catch (actionError) {
-      setError(actionError.message)
+      if (kind === 'group') setGroupUserSearchError(actionError.message)
+      else setDirectUserSearchError(actionError.message)
+    }
+  }
+
+  function openDirectModal() {
+    setDirectUserQuery('')
+    setDirectUserResults([])
+    setDirectUserSearchError('')
+    setDirectUserSearchLoading(false)
+    setSelectedDirectUser(null)
+    setDirectModalOpen(true)
+  }
+
+  function selectDirectUser(user) {
+    setSelectedDirectUser(user)
+    setDirectUserQuery('')
+    setDirectUserResults([])
+    setDirectUserSearchError('')
+  }
+
+  function applyDirectChatInfo(chat) {
+    setDirectChatInfo(chat)
+    setConversations((current) => current.map((conversation) => (
+      conversation.id === chat.id
+        ? { ...conversation, avatar_url: chat.avatar_url, is_muted: chat.is_muted }
+        : conversation
+    )))
+  }
+
+  async function openChatSettings() {
+    if (!activeConversation) return
+    setGroupSettingsOpen(true)
+    setGroupSettingsLoading(true)
+    setGroupSettingsError('')
+    setGroupInfo(null)
+    setDirectChatInfo(null)
+    setGroupMemberQuery('')
+    setGroupMemberResults([])
+    setGroupMemberLoading(false)
+    setGroupAvatarFile(null)
+    try {
+      const data = await apiRequest(
+        `/api/chats/${activeConversation.id}/settings/`,
+      )
+      if (activeConversation.kind === 'group') applyGroupInfo(data.group)
+      else applyDirectChatInfo(data.chat)
+    } catch (loadError) {
+      setGroupSettingsError(loadError.message)
+    } finally {
+      setGroupSettingsLoading(false)
+    }
+  }
+
+  function openGroupModal() {
+    setChatName('')
+    setGroupUserQuery('')
+    setGroupUserResults([])
+    setGroupUserSearchError('')
+    setGroupUserSearchLoading(false)
+    setSelectedGroupUsers([])
+    setGroupModalOpen(true)
+  }
+
+  function selectGroupUser(user) {
+    setSelectedGroupUsers((current) => (
+      current.some((selected) => selected.id === user.id) || current.length >= 19
+        ? current
+        : [...current, user]
+    ))
+    setGroupUserQuery('')
+    setGroupUserResults([])
+    setGroupUserSearchError('')
+  }
+
+  function applyGroupInfo(group) {
+    setGroupInfo(group)
+    setGroupNameDraft(group.name)
+    setConversations((current) => current.map((conversation) => (
+      conversation.id === group.id
+        ? {
+            ...conversation,
+            name: group.name,
+            avatar_url: group.avatar_url,
+            is_muted: group.is_muted,
+            participants: group.members
+              .filter((member) => !member.is_viewer)
+              .map((member) => member.username),
+          }
+        : conversation
+    )))
+  }
+
+  async function saveGroupSettings(event) {
+    event.preventDefault()
+    if (!groupInfo) return
+    setGroupSettingsSaving(true)
+    setGroupSettingsError('')
+    const formData = new FormData()
+    formData.append('name', groupNameDraft)
+    if (groupAvatarFile) formData.append('avatar', groupAvatarFile)
+    try {
+      const data = await apiRequest(
+        `/api/chats/${groupInfo.id}/settings/`,
+        { method: 'PATCH', body: formData },
+      )
+      applyGroupInfo(data.group)
+      setGroupAvatarFile(null)
+      if (groupAvatarInput.current) groupAvatarInput.current.value = ''
+    } catch (saveError) {
+      setGroupSettingsError(saveError.message)
+    } finally {
+      setGroupSettingsSaving(false)
+    }
+  }
+
+  async function toggleChatMute() {
+    const currentInfo = activeConversation?.kind === 'group'
+      ? groupInfo
+      : directChatInfo
+    if (!currentInfo) return
+    setGroupSettingsError('')
+    try {
+      const data = await apiRequest(
+        `/api/chats/${currentInfo.id}/settings/`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ muted: !currentInfo.is_muted }),
+        },
+      )
+      if (activeConversation.kind === 'group') applyGroupInfo(data.group)
+      else applyDirectChatInfo(data.chat)
+    } catch (muteError) {
+      setGroupSettingsError(muteError.message)
+    }
+  }
+
+  async function addGroupMember(user) {
+    if (!groupInfo) return
+    setGroupSettingsError('')
+    try {
+      const data = await apiRequest(
+        `/api/chats/${groupInfo.id}/settings/`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ participants: [user.username] }),
+        },
+      )
+      applyGroupInfo(data.group)
+      setGroupMemberQuery('')
+      setGroupMemberResults([])
+    } catch (addError) {
+      setGroupSettingsError(addError.message)
+    }
+  }
+
+  async function leaveGroup() {
+    if (!groupInfo || !window.confirm('Leave this group chat?')) return
+    setGroupSettingsError('')
+    try {
+      await apiRequest(
+        `/api/chats/${groupInfo.id}/settings/`,
+        { method: 'DELETE' },
+      )
+      setConversations((current) => current.filter(
+        (conversation) => conversation.id !== groupInfo.id,
+      ))
+      setGroupSettingsOpen(false)
+      window.location.href = '/chats/'
+    } catch (leaveError) {
+      setGroupSettingsError(leaveError.message)
     }
   }
 
@@ -2327,37 +2920,20 @@ function ChatsPage() {
       <div className="chat-layout">
         <aside className="content-card chat-sidebar">
           <div className="chat-start-forms">
-            <form className="social-form" onSubmit={(event) => startConversation(event, 'direct')}>
-              <h2>New direct chat</h2>
-              <label>
-                Username
-                <input
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  required
-                />
-              </label>
-              <button className="button button-outline">Start chat</button>
-            </form>
-            <details className="new-group-chat">
-              <summary>Start a group chat</summary>
-              <form className="social-form" onSubmit={(event) => startConversation(event, 'group')}>
-                <label>
-                  Chat name
-                  <input value={chatName} onChange={(event) => setChatName(event.target.value)} required />
-                </label>
-                <label>
-                  Other usernames (comma-separated)
-                  <input
-                    value={participants}
-                    onChange={(event) => setParticipants(event.target.value)}
-                    placeholder="alex, sam"
-                    required
-                  />
-                </label>
-                <button className="button button-primary">Create group chat</button>
-              </form>
-            </details>
+            <button
+              className="button button-outline"
+              onClick={openDirectModal}
+              type="button"
+            >
+              New direct chat
+            </button>
+            <button
+              className="button button-primary"
+              onClick={openGroupModal}
+              type="button"
+            >
+              New group chat
+            </button>
           </div>
           <h2>Your conversations</h2>
           {loading ? (
@@ -2369,14 +2945,14 @@ function ChatsPage() {
                   className={[
                     'conversation-link',
                     conversation.id === conversationId && 'is-active',
-                    conversation.unread_count > 0 && 'has-unread',
+                    conversation.unread_count > 0 && !conversation.is_muted && 'has-unread',
                   ].filter(Boolean).join(' ')}
                   href={`/chats/?conversation=${conversation.id}`}
                   key={conversation.id}
                 >
                   <strong>{conversation.name}</strong>
                   <span>{conversation.last_message?.text || conversation.last_message?.attachment_name || 'No messages yet'}</span>
-                  {conversation.unread_count > 0 && (
+                  {conversation.unread_count > 0 && !conversation.is_muted && (
                     <span className="unread-chat-badge">
                       {conversation.unread_count} unread
                     </span>
@@ -2392,10 +2968,54 @@ function ChatsPage() {
           {activeConversation ? (
             <>
               <div className="chat-panel-heading">
-                <div>
-                  <h2>{activeConversation.name}</h2>
-                  <span>{activeConversation.kind === 'group' ? 'Group chat' : 'Direct message'}</span>
-                </div>
+                {activeConversation.kind === 'group' ? (
+                  <button
+                    className="chat-group-heading"
+                    onClick={openChatSettings}
+                    type="button"
+                    aria-label={`Open ${activeConversation.name} group settings`}
+                  >
+                    {activeConversation.avatar_url ? (
+                      <img src={activeConversation.avatar_url} alt="" />
+                    ) : (
+                      <span className="chat-group-avatar-placeholder" aria-hidden="true">
+                        {activeConversation.name.slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <span className="chat-group-heading-copy">
+                      <strong>{activeConversation.name}</strong>
+                      <small>
+                        {activeConversation.participants.length + 1} members · Group chat
+                      </small>
+                    </span>
+                  </button>
+                ) : (
+                  <div className="chat-direct-heading">
+                    <a
+                      className="chat-direct-person"
+                      href={`/profiles/${encodeURIComponent(activeConversation.participants[0] || activeConversation.name)}/`}
+                    >
+                      {activeConversation.avatar_url ? (
+                        <img src={activeConversation.avatar_url} alt="" />
+                      ) : (
+                        <span className="chat-group-avatar-placeholder" aria-hidden="true">
+                          {activeConversation.name.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <span className="chat-group-heading-copy">
+                        <strong>{activeConversation.name}</strong>
+                        <small>Direct message</small>
+                      </span>
+                    </a>
+                    <button
+                      className="button button-outline chat-info-button"
+                      onClick={openChatSettings}
+                      type="button"
+                    >
+                      Chat info
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="message-list" aria-live="polite">
                 {messages.map((message) => (
@@ -2405,7 +3025,13 @@ function ChatsPage() {
                     onContextMenu={(event) => showMessageMenu(message, event)}
                   >
                     <div className="message-meta">
-                      <strong>{message.sender}</strong>
+                      <strong>
+                        {activeConversation.kind === 'direct' && message.sender !== viewerUsername ? (
+                          <a href={`/profiles/${encodeURIComponent(message.sender)}/`}>
+                            {message.sender}
+                          </a>
+                        ) : message.sender}
+                      </strong>
                       <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
                     </div>
                     <button
@@ -2456,19 +3082,20 @@ function ChatsPage() {
                     )}
                     {message.edited_at && <small className="message-edited-label">edited</small>}
                     {message.gif_url && (
-                      <img
+                      <ImagePreview
                         className="message-gif"
                         src={message.gif_url}
                         alt="GIF"
-                        loading="lazy"
                         referrerPolicy="no-referrer"
                       />
                     )}
                     {message.attachment_url && (
                       message.attachment_type.startsWith('image/') ? (
-                        <a href={message.attachment_url} target="_blank" rel="noreferrer">
-                          <img src={message.attachment_url} alt={message.attachment_name} />
-                        </a>
+                        <ImagePreview
+                          className="chat-attachment-image"
+                          src={message.attachment_url}
+                          alt={message.attachment_name}
+                        />
                       ) : message.attachment_type.startsWith('video/') ? (
                         <video controls src={message.attachment_url}>
                           Video playback is not supported.
@@ -2743,6 +3370,449 @@ function ChatsPage() {
           )}
         </section>
       </div>
+      {directModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setDirectModalOpen(false)
+          }}
+        >
+          <section
+            className="content-card composer-modal group-chat-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="direct-chat-title"
+          >
+            <div className="modal-heading">
+              <h2 id="direct-chat-title">New direct chat</h2>
+              <button
+                className="text-button"
+                onClick={() => setDirectModalOpen(false)}
+                type="button"
+                aria-label="Close direct chat dialog"
+              >
+                Close
+              </button>
+            </div>
+            <form className="social-form" onSubmit={(event) => startConversation(event, 'direct')}>
+              <label>
+                Find a person
+                <input
+                  autoComplete="off"
+                  placeholder="@username"
+                  value={directUserQuery}
+                  onChange={(event) => {
+                    setDirectUserQuery(event.target.value)
+                    setDirectUserResults([])
+                    setDirectUserSearchError('')
+                    setDirectUserSearchLoading(Boolean(event.target.value.trim()))
+                    setSelectedDirectUser(null)
+                  }}
+                />
+              </label>
+              {directUserSearchLoading && <p className="muted">Searching…</p>}
+              {directUserSearchError && (
+                <p className="notice notice-error" role="alert">{directUserSearchError}</p>
+              )}
+              {directUserQuery.trim() && !directUserSearchLoading && !directUserSearchError && (
+                <div className="group-user-results" role="group" aria-label="Matching users">
+                  {directUserResults.map((user) => (
+                    <button
+                      className="group-user-result"
+                      key={user.id}
+                      onClick={() => selectDirectUser(user)}
+                      type="button"
+                    >
+                      {user.avatar_url ? (
+                        <img
+                          className="group-user-avatar"
+                          src={user.avatar_url}
+                          alt=""
+                          loading="lazy"
+                        />
+                      ) : (
+                        <span className="group-user-avatar group-user-avatar-placeholder" aria-hidden="true">
+                          {user.username.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <span>@{user.username}</span>
+                    </button>
+                  ))}
+                  {!directUserResults.length && <span className="muted">No users found.</span>}
+                </div>
+              )}
+              {selectedDirectUser && (
+                <div className="group-settings-member">
+                  {selectedDirectUser.avatar_url ? (
+                    <img src={selectedDirectUser.avatar_url} alt="" />
+                  ) : (
+                    <span className="group-settings-member-placeholder" aria-hidden="true">
+                      {selectedDirectUser.username.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span>@{selectedDirectUser.username}</span>
+                  <button
+                    className="text-button"
+                    onClick={() => setSelectedDirectUser(null)}
+                    type="button"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
+              <div className="group-chat-modal-actions">
+                <button
+                  className="button button-outline"
+                  onClick={() => setDirectModalOpen(false)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  disabled={!selectedDirectUser}
+                >
+                  Start chat
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {groupModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setGroupModalOpen(false)
+          }}
+        >
+          <section
+            className="content-card composer-modal group-chat-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="group-chat-title"
+          >
+            <div className="modal-heading">
+              <h2 id="group-chat-title">Create a group chat</h2>
+              <button
+                className="text-button"
+                onClick={() => setGroupModalOpen(false)}
+                type="button"
+                aria-label="Close group chat dialog"
+              >
+                Close
+              </button>
+            </div>
+            <form className="social-form" onSubmit={(event) => startConversation(event, 'group')}>
+              <label>
+                Group name <span className="muted">(optional)</span>
+                <input
+                  maxLength={100}
+                  value={chatName}
+                  onChange={(event) => setChatName(event.target.value)}
+                  placeholder="Name your group"
+                />
+              </label>
+              <label>
+                Add people
+                <input
+                  autoComplete="off"
+                  placeholder="@username"
+                  value={groupUserQuery}
+                  onChange={(event) => {
+                    setGroupUserQuery(event.target.value)
+                    setGroupUserResults([])
+                    setGroupUserSearchError('')
+                    setGroupUserSearchLoading(Boolean(event.target.value.trim()))
+                  }}
+                />
+              </label>
+              {groupUserSearchLoading && <p className="muted">Searching…</p>}
+              {groupUserSearchError && (
+                <p className="notice notice-error" role="alert">{groupUserSearchError}</p>
+              )}
+              {groupUserQuery.trim() && !groupUserSearchLoading && !groupUserSearchError && (
+                <div className="group-user-results" role="group" aria-label="Matching users">
+                  {availableGroupUsers.map((user) => (
+                    <button
+                      className="group-user-result"
+                      key={user.id}
+                      onClick={() => selectGroupUser(user)}
+                      type="button"
+                      disabled={selectedGroupUsers.length >= 19}
+                    >
+                      {user.avatar_url ? (
+                        <img
+                          className="group-user-avatar"
+                          src={user.avatar_url}
+                          alt=""
+                          loading="lazy"
+                        />
+                      ) : (
+                        <span className="group-user-avatar group-user-avatar-placeholder" aria-hidden="true">
+                          {user.username.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <span>@{user.username}</span>
+                    </button>
+                  ))}
+                  {!availableGroupUsers.length && <span className="muted">No other users found.</span>}
+                </div>
+              )}
+              {selectedGroupUsers.length > 0 && (
+                <div className="group-user-chips" aria-label="Selected participants">
+                  {selectedGroupUsers.map((user) => (
+                    <span className="group-user-chip" key={user.id}>
+                      @{user.username}
+                      <button
+                        type="button"
+                        aria-label={`Remove @${user.username}`}
+                        onClick={() => setSelectedGroupUsers((current) => (
+                          current.filter((selected) => selected.id !== user.id)
+                        ))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <p className="muted">
+                Choose at least 1 person. You can add up to 19.
+                {selectedGroupUsers.length >= 19 && ' Maximum reached.'}
+              </p>
+              <div className="group-chat-modal-actions">
+                <button
+                  className="button button-outline"
+                  onClick={() => setGroupModalOpen(false)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  disabled={selectedGroupUsers.length < 1}
+                >
+                  Create group chat
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {groupSettingsOpen && activeConversation && (
+        <div
+          className="modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setGroupSettingsOpen(false)
+          }}
+        >
+          <section
+            className="content-card group-settings-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-settings-title"
+          >
+            <div className="modal-heading">
+              <h2 id="chat-settings-title">
+                {activeConversation.kind === 'group' ? 'Group info' : 'Chat info'}
+              </h2>
+              <button
+                className="text-button"
+                onClick={() => setGroupSettingsOpen(false)}
+                type="button"
+                aria-label="Close chat information"
+              >
+                Close
+              </button>
+            </div>
+            {groupSettingsLoading ? (
+              <p className="muted">Loading chat information…</p>
+            ) : activeConversation.kind === 'group' && groupInfo ? (
+              <>
+                <div className="group-settings-profile">
+                  {groupInfo.avatar_url ? (
+                    <img src={groupInfo.avatar_url} alt="" />
+                  ) : (
+                    <span className="group-settings-avatar-placeholder" aria-hidden="true">
+                      {groupInfo.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <h3>{groupInfo.name}</h3>
+                  <p>{groupInfo.member_count} members</p>
+                </div>
+                <div className="group-settings-actions">
+                  <button
+                    className="button button-outline"
+                    type="button"
+                    aria-pressed={groupInfo.is_muted}
+                    onClick={toggleChatMute}
+                  >
+                    {groupInfo.is_muted ? 'Unmute chat' : 'Mute chat'}
+                  </button>
+                </div>
+                {groupSettingsError && (
+                  <p className="notice notice-error" role="alert">{groupSettingsError}</p>
+                )}
+                <form className="group-settings-form" onSubmit={saveGroupSettings}>
+                  <label>
+                    Group name
+                    <input
+                      value={groupNameDraft}
+                      maxLength={100}
+                      required
+                      onChange={(event) => setGroupNameDraft(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Group photo
+                    <input
+                      ref={groupAvatarInput}
+                      type="file"
+                      accept="image/*"
+                      onChange={(event) => setGroupAvatarFile(event.target.files?.[0] || null)}
+                    />
+                  </label>
+                  {groupAvatarFile && (
+                    <span className="muted">Selected: {groupAvatarFile.name}</span>
+                  )}
+                  <button
+                    className="button button-primary"
+                    disabled={groupSettingsSaving}
+                  >
+                    {groupSettingsSaving ? 'Saving…' : 'Save group settings'}
+                  </button>
+                </form>
+                <SharedContentSummary sharedContent={groupInfo.shared_content} />
+                <section className="group-settings-members">
+                  <div className="group-settings-section-heading">
+                    <h3>Members</h3>
+                    <span>{groupInfo.member_count}</span>
+                  </div>
+                  <label className="group-member-search">
+                    Add members
+                    <input
+                      autoComplete="off"
+                      placeholder="@username"
+                      disabled={groupInfo.member_count >= 20}
+                      value={groupMemberQuery}
+                      onChange={(event) => {
+                        setGroupMemberQuery(event.target.value)
+                        setGroupMemberResults([])
+                        setGroupSettingsError('')
+                        setGroupMemberLoading(Boolean(event.target.value.trim()))
+                      }}
+                    />
+                  </label>
+                  {groupInfo.member_count >= 20 && (
+                    <p className="muted">This group has reached its 20-member limit.</p>
+                  )}
+                  {groupMemberLoading && <p className="muted">Searching…</p>}
+                  {groupMemberQuery.trim()
+                    && !groupMemberLoading
+                    && !groupSettingsError
+                    && (
+                      <div className="group-user-results" role="group" aria-label="Users to add">
+                        {groupMemberResults
+                          .filter((user) => !groupInfo.members.some(
+                            (member) => member.username === user.username,
+                          ))
+                          .map((user) => (
+                            <button
+                              className="group-user-result"
+                              key={user.id}
+                              type="button"
+                              disabled={groupInfo.member_count >= 20}
+                              onClick={() => addGroupMember(user)}
+                            >
+                              {user.avatar_url ? (
+                                <img className="group-user-avatar" src={user.avatar_url} alt="" />
+                              ) : (
+                                <span className="group-user-avatar group-user-avatar-placeholder" aria-hidden="true">
+                                  {user.username.slice(0, 1).toUpperCase()}
+                                </span>
+                              )}
+                              <span>@{user.username}</span>
+                              <span className="group-member-add-label">Add</span>
+                            </button>
+                          ))}
+                        {!groupMemberResults.some((user) => !groupInfo.members.some(
+                          (member) => member.username === user.username,
+                        )) && (
+                          <span className="muted">No new members found.</span>
+                        )}
+                      </div>
+                    )}
+                  <div className="group-settings-member-list">
+                    {groupInfo.members.map((member) => (
+                      <div className="group-settings-member" key={member.id}>
+                        {member.avatar_url ? (
+                          <img src={member.avatar_url} alt="" />
+                        ) : (
+                          <span className="group-settings-member-placeholder" aria-hidden="true">
+                            {member.username.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                        <span>
+                          @{member.username}
+                          {member.is_viewer && <small>you</small>}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <button
+                  className="button button-outline action-button-danger group-leave-button"
+                  type="button"
+                  onClick={leaveGroup}
+                >
+                  Leave group
+                </button>
+              </>
+            ) : activeConversation.kind === 'direct' && directChatInfo ? (
+              <>
+                <div className="group-settings-profile">
+                  {directChatInfo.avatar_url ? (
+                    <img src={directChatInfo.avatar_url} alt="" />
+                  ) : (
+                    <span className="group-settings-avatar-placeholder" aria-hidden="true">
+                      {directChatInfo.username.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <h3>
+                    <a href={`/profiles/${encodeURIComponent(directChatInfo.username)}/`}>
+                      @{directChatInfo.username}
+                    </a>
+                  </h3>
+                  <p>Direct chat</p>
+                </div>
+                <div className="group-settings-actions">
+                  <button
+                    className="button button-outline"
+                    type="button"
+                    aria-pressed={directChatInfo.is_muted}
+                    onClick={toggleChatMute}
+                  >
+                    {directChatInfo.is_muted ? 'Unmute chat' : 'Mute chat'}
+                  </button>
+                  <a
+                    className="button button-outline"
+                    href={`/profiles/${encodeURIComponent(directChatInfo.username)}/`}
+                  >
+                    View profile
+                  </a>
+                </div>
+                {groupSettingsError && (
+                  <p className="notice notice-error" role="alert">{groupSettingsError}</p>
+                )}
+                <SharedContentSummary sharedContent={directChatInfo.shared_content} />
+              </>
+            ) : groupSettingsError ? (
+              <p className="notice notice-error" role="alert">{groupSettingsError}</p>
+            ) : null}
+          </section>
+        </div>
+      )}
     </main>
   )
 }

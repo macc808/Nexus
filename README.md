@@ -29,17 +29,23 @@ Vite proxies `/api` and WebSocket `/ws` requests to Django during development.
 
 The current MVP supports editable profile details, friend requests, following,
 titled text/photo posts with author editing and deletion, likes, comments,
-reposts, and a home page focused on recommended posts. The post composer
-requires a title, supports optional body text, and accepts an image
-upload. Post photos and profile avatars are limited to 10 MB and stored under
+reposts, and a home page showing the two newest posts from you, your friends,
+and accounts you follow, alongside recommendations. The post composer requires
+a title, supports optional body text, and accepts an image upload. Post photos
+and profile avatars are limited to 10 MB and stored under
 Django's local `media/` directory. Communities support joining, member roles,
 moderation, and member-only posts. Chats support direct and group conversations,
-file attachments up to 25 MB, message history, and live WebSocket updates.
+starting either chat type by searching and selecting users by `@username`, file
+attachments up to 25 MB, message history, and live WebSocket updates. Group info
+lets members rename a chat, upload a group photo, mute chat indicators, view
+shared-content counts and members, add people, or leave the group. Direct chat
+info shows the other person's profile and shared-content counts, and supports
+muting; their name opens their profile.
 Private chat files are stored separately and served only to conversation
 participants. Messages can be edited, unsent for everyone, hidden for yourself,
-replied to, forwarded, and reacted to. The chat GIF picker searches GIPHY; set
-`GIPHY_API_KEY` in the environment before starting Django to enable it. GIF
-search terms are sent to GIPHY. Unread messages highlight their conversation
+replied to, forwarded, and reacted to. The chat GIF picker searches GIPHY; its
+key can be saved encrypted for the current Windows user. GIF search terms are
+sent to GIPHY. Unread messages highlight their conversation
 instead of creating notification entries. The in-memory channel layer is for
 local development; use a shared channel layer such as Redis when deploying
 multiple application workers.
@@ -47,14 +53,27 @@ multiple application workers.
 Recommendations are currently popularity-based, not personalized by machine
 learning: the API selects up to ten non-community posts from authors who are
 not the viewer, an accepted friend, or an account the viewer follows. It ranks
-them by likes, then comments, then recency.
+them by like count, then comment count, then newest first. The separate latest
+posts section shows at most two newest posts from the viewer, their friends,
+and followed accounts.
 
-In PowerShell, configure the GIPHY key for the current terminal before starting
-Django:
+On Windows, save your GIPHY API key once using the interactive command.
+In PowerShell:
 
 ```powershell
-$env:GIPHY_API_KEY = "<your GIPHY API key>"
+.\venv\Scripts\python.exe manage.py configure_giphy_key
 ```
+
+In Git Bash:
+
+```bash
+python.exe manage.py configure_giphy_key
+```
+
+The key is encrypted with Windows DPAPI and stored in the ignored
+`.secrets/giphy_api_key.dpapi` file. Django decrypts it automatically when
+started by the same Windows user. Alternatively, `GIPHY_API_KEY` can be set as
+an environment variable, which takes precedence over the encrypted file.
 
 The REST API uses Django REST framework with session authentication. New
 notification, review, and administration endpoints use DRF views and

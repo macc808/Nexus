@@ -1,11 +1,13 @@
 import json
-from io import BytesIO
 import tempfile
+from datetime import timedelta
+from io import BytesIO
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from PIL import Image
 
@@ -153,6 +155,21 @@ class PostsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(post_ids, {own_post.pk, friend_post.pk, followed_post.pk})
         self.assertEqual(recommended_ids, {recommended_post.pk})
+
+    def test_feed_posts_are_ordered_newest_first(self):
+        older_post = Post.objects.create(author=self.alice, text='Older')
+        newer_post = Post.objects.create(author=self.alice, text='Newer')
+        Post.objects.filter(pk=older_post.pk).update(
+            created_at=timezone.now() - timedelta(days=1),
+        )
+        self.client.force_login(self.alice)
+
+        response = self.client.get(self.feed_url)
+
+        self.assertEqual(
+            [post['id'] for post in response.json()['posts']],
+            [newer_post.pk, older_post.pk],
+        )
 
     def test_like_is_idempotent_and_can_be_removed(self):
         post = Post.objects.create(author=self.bob, text='Like me')

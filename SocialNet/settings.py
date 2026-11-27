@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+from .secret_store import load_secret
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -152,7 +154,8 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 PRIVATE_CHAT_MEDIA_ROOT = BASE_DIR / 'private_media'
-GIPHY_API_KEY = os.environ.get('GIPHY_API_KEY', '')
+GIPHY_KEY_FILE = BASE_DIR / '.secrets' / 'giphy_api_key.dpapi'
+GIPHY_API_KEY = os.environ.get('GIPHY_API_KEY') or load_secret(GIPHY_KEY_FILE)
 LOGIN_URL = 'login'
 
 # Email

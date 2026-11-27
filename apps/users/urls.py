@@ -12,6 +12,8 @@ from apps.posts.views import create_post
 from apps.profiles.views import connections_api, profile_api, profile_view
 from apps.chat.api import (
     chat_attachment_api,
+    chat_user_search_api,
+    conversation_settings_api,
     conversation_messages_api,
     conversations_api,
     forward_message_api,
@@ -84,6 +86,12 @@ urlpatterns = [
         name='group_post_detail_api',
     ),
     path('api/chats/', conversations_api, name='conversations_api'),
+    path('api/chats/users/', chat_user_search_api, name='chat_user_search_api'),
+    path(
+        'api/chats/<int:conversation_id>/settings/',
+        conversation_settings_api,
+        name='conversation_settings_api',
+    ),
     path(
         'api/chats/<int:conversation_id>/messages/',
         conversation_messages_api,

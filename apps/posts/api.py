@@ -169,12 +169,12 @@ def posts_api(request):
         posts = _post_queryset(request.user).filter(
             author_id__in=author_ids,
             group__isnull=True,
-        )[:100]
+        ).order_by('-created_at', '-pk')[:100]
         recommendations = (
             _post_queryset(request.user)
             .filter(group__isnull=True)
             .exclude(author_id__in=author_ids)
-            .order_by('-like_count', '-comment_count', '-created_at')[:10]
+            .order_by('-like_count', '-comment_count', '-created_at', '-pk')[:10]
         )
         return JsonResponse({
             'posts': [serialize_post(post) for post in posts],

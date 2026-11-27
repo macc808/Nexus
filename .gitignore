@@ -63,6 +63,8 @@ db.sqlite3
 db.sqlite3-journal
 media/
 private_media/
+.secrets/giphy_api_key.dpapi
+.secrets/giphy_api_key.dpapi.tmp
 
 # Flask stuff:
 instance/

@@ -12,6 +12,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 from django.http import FileResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -21,6 +22,9 @@ from django.views.decorators.http import require_http_methods
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 
+from apps.profiles.models import Profile
+
+from .forms import ConversationSettingsForm
 from .models import (
     ChatParticipant,
     Conversation,
@@ -104,6 +108,29 @@ def _serialize_message(message, viewer=None):
     }
 
 
+def _profile_avatar_url(profile):
+    if profile is None:
+        return ''
+    return profile.avatar.url if profile.avatar else profile.avatar_url
+
+
+def _shared_content_counts(conversation, viewer):
+    visible_messages = conversation.messages.exclude(hidden_for__user=viewer)
+    return visible_messages.aggregate(
+        photos=Count('pk', filter=Q(attachment_type__startswith='image/')),
+        videos=Count('pk', filter=Q(attachment_type__startswith='video/')),
+        files=Count(
+            'pk',
+            filter=(
+                Q(attachment__gt='')
+                & ~Q(attachment_type__startswith='image/')
+                & ~Q(attachment_type__startswith='video/')
+            ),
+        ),
+        gifs=Count('pk', filter=Q(gif_url__gt='')),
+    )
+
+
 def _message_queryset(conversation, viewer):
     return (
         Message.objects.filter(conversation=conversation)
@@ -163,10 +190,33 @@ def chat_attachment_api(request, conversation_id, message_id):
     return response
 
 
-def _serialize_conversation(conversation, viewer):
-    participants = list(
-        conversation.participants.exclude(pk=viewer.pk).values_list('username', flat=True)
-    )
+def _serialize_conversation(conversation, viewer, profiles=None):
+    other_user = None
+    if conversation.kind == Conversation.Kind.DIRECT:
+        other_user = next(
+            (
+                participant
+                for participant in conversation.participants.all()
+                if participant.pk != viewer.pk
+            ),
+            None,
+        )
+        participants = [other_user.username] if other_user else []
+    else:
+        participants = list(
+            conversation.participants.exclude(pk=viewer.pk).values_list(
+                'username',
+                flat=True,
+            )
+        )
+    avatar_url = conversation.avatar.url if conversation.avatar else ''
+    if other_user:
+        profile = (
+            profiles.get(other_user.pk)
+            if profiles is not None
+            else Profile.objects.filter(user_id=other_user.pk).first()
+        )
+        avatar_url = _profile_avatar_url(profile)
     last_message = (
         conversation.messages.exclude(hidden_for__user=viewer)
         .select_related('sender')
@@ -187,17 +237,74 @@ def _serialize_conversation(conversation, viewer):
         'id': conversation.pk,
         'kind': conversation.kind,
         'name': conversation.name or ', '.join(participants),
+        'avatar_url': avatar_url,
         'participants': participants,
         'last_message': (
             _serialize_message(last_message, viewer) if last_message else None
         ),
         'unread_count': unread_count,
+        'is_muted': membership.is_muted if membership else False,
         'updated_at': conversation.updated_at.isoformat(),
     }
 
 
 def _user_can_access(conversation, user):
     return ChatParticipant.objects.filter(conversation=conversation, user=user).exists()
+
+
+def _serialize_direct_chat_info(conversation, viewer):
+    other_user = conversation.participants.exclude(pk=viewer.pk).first()
+    profile = (
+        Profile.objects.filter(user_id=other_user.pk).first()
+        if other_user
+        else None
+    )
+    membership = conversation.memberships.filter(user=viewer).first()
+    return {
+        'id': conversation.pk,
+        'kind': conversation.kind,
+        'name': other_user.username if other_user else conversation.name,
+        'username': other_user.username if other_user else '',
+        'avatar_url': _profile_avatar_url(profile),
+        'member_count': conversation.memberships.count(),
+        'is_muted': membership.is_muted if membership else False,
+        'shared_content': _shared_content_counts(conversation, viewer),
+    }
+
+
+def _serialize_group_settings(conversation, viewer):
+    memberships = list(
+        conversation.memberships.select_related('user').order_by('joined_at')
+    )
+    viewer_membership = next(
+        (membership for membership in memberships if membership.user_id == viewer.pk),
+        None,
+    )
+    profiles = {
+        profile.user_id: profile
+        for profile in Profile.objects.filter(
+            user_id__in=[membership.user_id for membership in memberships],
+        )
+    }
+    return {
+        'id': conversation.pk,
+        'name': conversation.name,
+        'avatar_url': conversation.avatar.url if conversation.avatar else '',
+        'member_count': len(memberships),
+        'is_muted': viewer_membership.is_muted if viewer_membership else False,
+        'shared_content': _shared_content_counts(conversation, viewer),
+        'members': [
+            {
+                'id': membership.user_id,
+                'username': membership.user.username,
+                'avatar_url': _profile_avatar_url(
+                    profiles.get(membership.user_id),
+                ),
+                'is_viewer': membership.user_id == viewer.pk,
+            }
+            for membership in memberships
+        ],
+    }
 
 
 @api_view(['GET', 'POST'])
@@ -209,15 +316,26 @@ def conversations_api(request):
         return JsonResponse({'error': 'Authentication required.'}, status=401)
 
     if request.method == 'GET':
-        conversations = (
+        conversations = list(
             Conversation.objects.filter(memberships__user=request.user)
             .distinct()
             .prefetch_related('participants')
             .order_by('-updated_at', '-pk')[:100]
         )
+        direct_user_ids = {
+            user.pk
+            for conversation in conversations
+            if conversation.kind == Conversation.Kind.DIRECT
+            for user in conversation.participants.all()
+            if user.pk != request.user.pk
+        }
+        profiles = {
+            profile.user_id: profile
+            for profile in Profile.objects.filter(user_id__in=direct_user_ids)
+        }
         return JsonResponse({
             'conversations': [
-                _serialize_conversation(conversation, request.user)
+                _serialize_conversation(conversation, request.user, profiles)
                 for conversation in conversations
             ],
             'username': request.user.username,
@@ -252,15 +370,23 @@ def conversations_api(request):
         except IntegrityError:
             conversation = Conversation.objects.get(direct_key=direct_key)
     elif kind == Conversation.Kind.GROUP:
-        name = data.get('name')
+        name = data.get('name', '')
         usernames = data.get('participants')
-        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
-            return JsonResponse({'error': 'Group chat name must be between 1 and 100 characters.'}, status=400)
+        if not isinstance(name, str) or len(name.strip()) > 100:
+            return JsonResponse(
+                {'error': 'Group chat name must be a string of at most 100 characters.'},
+                status=400,
+            )
         if (
             not isinstance(usernames, list)
             or not all(isinstance(username, str) for username in usernames)
         ):
             return JsonResponse({'error': 'Participants must be a list of usernames.'}, status=400)
+        if request.user.username in usernames:
+            return JsonResponse(
+                {'error': 'You cannot add yourself as a group participant.'},
+                status=400,
+            )
         participant_ids = set(
             User.objects.filter(username__in=usernames, is_active=True)
             .values_list('pk', flat=True)
@@ -273,14 +399,28 @@ def conversations_api(request):
         if found_users != requested_users:
             return JsonResponse({'error': 'One or more participants were not found.'}, status=400)
         participant_ids.add(request.user.pk)
-        if len(participant_ids) < 3:
-            return JsonResponse({'error': 'A group chat needs at least two other participants.'}, status=400)
+        if len(participant_ids) < 2:
+            return JsonResponse(
+                {'error': 'A group chat needs at least one other participant.'},
+                status=400,
+            )
         if len(participant_ids) > 20:
             return JsonResponse({'error': 'A group chat can have at most 20 participants.'}, status=400)
+        participant_usernames = list(
+            User.objects.filter(pk__in=participant_ids)
+            .exclude(pk=request.user.pk)
+            .order_by('username')
+            .values_list('username', flat=True)
+        )
+        group_name = name.strip() or ', '.join(
+            f'@{username}' for username in participant_usernames[:3]
+        )
+        if len(participant_usernames) > 3:
+            group_name += f' +{len(participant_usernames) - 3}'
         with transaction.atomic():
             conversation = Conversation.objects.create(
                 kind=Conversation.Kind.GROUP,
-                name=name.strip(),
+                name=group_name[:100],
             )
             ChatParticipant.objects.bulk_create([
                 ChatParticipant(conversation=conversation, user_id=user_id)
@@ -293,6 +433,240 @@ def conversations_api(request):
         {'conversation': _serialize_conversation(conversation, request.user)},
         status=201,
     )
+
+
+@api_view(['GET', 'PATCH', 'POST', 'DELETE'])
+@permission_classes([AllowAny])
+@ensure_csrf_cookie
+@require_http_methods(['GET', 'PATCH', 'POST', 'DELETE'])
+def conversation_settings_api(request, conversation_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'Authentication required.'}, status=401)
+
+    conversation = get_object_or_404(Conversation, pk=conversation_id)
+    if not _user_can_access(conversation, request.user):
+        return JsonResponse(
+            {'error': 'You are not a participant in this conversation.'},
+            status=403,
+        )
+
+    if request.method == 'GET':
+        if conversation.kind == Conversation.Kind.DIRECT:
+            return JsonResponse({
+                'chat': _serialize_direct_chat_info(conversation, request.user),
+            })
+        return JsonResponse({
+            'group': _serialize_group_settings(conversation, request.user),
+        })
+
+    if conversation.kind == Conversation.Kind.DIRECT:
+        if request.method != 'PATCH':
+            return JsonResponse(
+                {'error': 'This operation is not available for a direct chat.'},
+                status=405,
+            )
+        data, error = _read_json(request)
+        if error:
+            return error
+        if set(data) != {'muted'} or not isinstance(data['muted'], bool):
+            return JsonResponse(
+                {'error': 'Only a boolean mute setting can be changed here.'},
+                status=400,
+            )
+        membership = ChatParticipant.objects.get(
+            conversation=conversation,
+            user=request.user,
+        )
+        membership.is_muted = data['muted']
+        membership.save(update_fields=['is_muted'])
+        return JsonResponse({
+            'chat': _serialize_direct_chat_info(conversation, request.user),
+        })
+
+    if request.method == 'PATCH':
+        if request.content_type.startswith('multipart/form-data'):
+            submitted_data = request.POST.dict()
+            submitted_files = request.FILES
+            if set(submitted_files) - {'avatar'}:
+                return JsonResponse(
+                    {'error': 'Only a group photo can be uploaded here.'},
+                    status=400,
+                )
+            mute_value = None
+        elif request.content_type == 'application/json':
+            submitted_data, error = _read_json(request)
+            if error:
+                return error
+            submitted_files = None
+            if submitted_data.keys() - {'name', 'muted'}:
+                return JsonResponse(
+                    {'error': 'Only the group name and mute setting can be changed.'},
+                    status=400,
+                )
+            if (
+                'name' in submitted_data
+                and not isinstance(submitted_data['name'], str)
+            ):
+                return JsonResponse({'error': 'Group name must be text.'}, status=400)
+            has_mute_value = 'muted' in submitted_data
+            mute_value = submitted_data.pop('muted', None)
+            if has_mute_value and not isinstance(mute_value, bool):
+                return JsonResponse({'error': 'Mute setting must be a boolean.'}, status=400)
+        else:
+            return JsonResponse(
+                {'error': 'Send group settings as JSON or multipart form data.'},
+                status=415,
+            )
+
+        if (
+            request.content_type.startswith('multipart/form-data')
+            and submitted_data.keys() - {'name'}
+        ):
+            return JsonResponse(
+                {'error': 'Only the group name can be changed here.'},
+                status=400,
+            )
+        has_group_details = bool(submitted_data or request.FILES)
+        if not has_group_details and mute_value is None:
+            return JsonResponse({'error': 'No group settings were provided.'}, status=400)
+
+        if has_group_details:
+            form_data = {'name': conversation.name}
+            form_data.update(submitted_data)
+            form = ConversationSettingsForm(
+                form_data,
+                submitted_files,
+                instance=conversation,
+            )
+            if not form.is_valid():
+                return JsonResponse({'errors': form.errors.get_json_data()}, status=400)
+            conversation = form.save()
+        if mute_value is not None:
+            membership = ChatParticipant.objects.get(
+                conversation=conversation,
+                user=request.user,
+            )
+            membership.is_muted = mute_value
+            membership.save(update_fields=['is_muted'])
+        return JsonResponse({
+            'group': _serialize_group_settings(conversation, request.user),
+        })
+
+    if request.method == 'POST':
+        data, error = _read_json(request)
+        if error:
+            return error
+        if data.keys() - {'participants'}:
+            return JsonResponse(
+                {'error': 'Only participants can be added here.'},
+                status=400,
+            )
+        usernames = data.get('participants')
+        if (
+            not isinstance(usernames, list)
+            or not usernames
+            or not all(isinstance(username, str) and username for username in usernames)
+        ):
+            return JsonResponse(
+                {'error': 'Select at least one valid username to add.'},
+                status=400,
+            )
+        if request.user.username in usernames:
+            return JsonResponse(
+                {'error': 'You are already a member of this group.'},
+                status=400,
+            )
+        requested_users = set(usernames)
+        users = list(
+            User.objects.filter(username__in=requested_users, is_active=True)
+        )
+        if {user.username for user in users} != requested_users:
+            return JsonResponse(
+                {'error': 'One or more users could not be found.'},
+                status=400,
+            )
+
+        with transaction.atomic():
+            conversation = Conversation.objects.select_for_update().get(
+                pk=conversation.pk,
+            )
+            existing_ids = set(
+                conversation.memberships.values_list('user_id', flat=True)
+            )
+            new_users = [user for user in users if user.pk not in existing_ids]
+            if not new_users:
+                return JsonResponse(
+                    {'error': 'Those users are already in this group.'},
+                    status=400,
+                )
+            if len(existing_ids) + len(new_users) > 20:
+                return JsonResponse(
+                    {'error': 'A group chat can have at most 20 participants.'},
+                    status=400,
+                )
+            ChatParticipant.objects.bulk_create(
+                [
+                    ChatParticipant(conversation=conversation, user=user)
+                    for user in new_users
+                ],
+                ignore_conflicts=True,
+            )
+            conversation.updated_at = timezone.now()
+            conversation.save(update_fields=['updated_at'])
+
+        return JsonResponse({
+            'group': _serialize_group_settings(conversation, request.user),
+        })
+
+    with transaction.atomic():
+        ChatParticipant.objects.filter(
+            conversation=conversation,
+            user=request.user,
+        ).delete()
+        if not conversation.memberships.exists():
+            conversation.delete()
+    return JsonResponse({'left': True})
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@ensure_csrf_cookie
+@require_http_methods(['GET'])
+def chat_user_search_api(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'Authentication required.'}, status=401)
+
+    query = request.GET.get('q', '').strip()
+    if query.startswith('@'):
+        query = query[1:]
+    if not query:
+        return JsonResponse({'users': []})
+    if len(query) > 150:
+        return JsonResponse({'error': 'Username search is too long.'}, status=400)
+
+    users = (
+        User.objects.filter(is_active=True, username__istartswith=query)
+        .exclude(pk=request.user.pk)
+        .order_by('username')[:10]
+    )
+    users = list(users)
+    profiles = {
+        profile.user_id: profile
+        for profile in Profile.objects.filter(
+            user_id__in=[user.pk for user in users],
+        )
+    }
+    results = []
+    for user in users:
+        results.append({
+            'id': user.pk,
+            'username': user.username,
+            'avatar_url': _profile_avatar_url(profiles.get(user.pk)),
+        })
+
+    return JsonResponse({
+        'users': results,
+    })
 
 
 @api_view(['GET', 'POST'])
