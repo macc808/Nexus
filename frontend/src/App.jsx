@@ -349,6 +349,42 @@ function NotificationsLink({ authenticated = false }) {
   )
 }
 
+function SiteNavigation({ children }) {
+  const [isOpen, setIsOpen] = useState(false)
+
+  useEffect(() => {
+    if (!isOpen) return undefined
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setIsOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [isOpen])
+
+  return (
+    <>
+      <button
+        className="site-nav-toggle"
+        type="button"
+        aria-expanded={isOpen}
+        aria-controls="site-navigation"
+        aria-label={isOpen ? 'Close navigation menu' : 'Open navigation menu'}
+        onClick={() => setIsOpen((open) => !open)}
+      >
+        {isOpen ? 'Close' : 'Menu'}
+      </button>
+      <nav
+        id="site-navigation"
+        className={isOpen ? 'site-navigation is-open' : 'site-navigation'}
+        aria-label="Account"
+        onClick={() => setIsOpen(false)}
+      >
+        {children}
+      </nav>
+    </>
+  )
+}
+
 function ReviewPanel({ targetType, targetId, isAuthenticated }) {
   const [opened, setOpened] = useState(false)
   const [reviewData, setReviewData] = useState(null)
@@ -862,12 +898,12 @@ function NotificationsPage() {
     <main className="profile-page social-page">
       <header className="site-header">
         <a className="site-brand" href="/">Nexus</a>
-        <nav aria-label="Account">
+        <SiteNavigation>
           <a href="/">News feed</a>
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
           <a href="/notifications/">Notifications</a>
-        </nav>
+        </SiteNavigation>
       </header>
       {error && (
         <div className="notice notice-error" role="alert">
@@ -1098,10 +1134,10 @@ function AdminPage() {
     <main className="profile-page social-page">
       <header className="site-header">
         <a className="site-brand" href="/">Nexus</a>
-        <nav aria-label="Account">
+        <SiteNavigation>
           <a href="/">News feed</a>
           <a href="/notifications/">Notifications</a>
-        </nav>
+        </SiteNavigation>
       </header>
       <h1>Administration</h1>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
@@ -1374,7 +1410,7 @@ function ProfilePage() {
         <a className="site-brand" href="/">
           Nexus
         </a>
-        <nav aria-label="Account">
+        <SiteNavigation>
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
           <NotificationsLink authenticated={isAuthenticated} />
@@ -1388,7 +1424,7 @@ function ProfilePage() {
               </a>
             </>
           )}
-        </nav>
+        </SiteNavigation>
       </header>
 
       <section className="profile-card" aria-labelledby="profile-name">
@@ -1722,7 +1758,7 @@ function FeedPage() {
     <main className="profile-page feed-page">
       <header className="site-header">
         <a className="site-brand" href="/">Nexus</a>
-        <nav aria-label="Account">
+        <SiteNavigation>
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
           <NotificationsLink authenticated={Boolean(feed?.username)} />
@@ -1740,7 +1776,7 @@ function FeedPage() {
               <a className="nav-register" href={djangoRegisterUrl}>Create account</a>
             </>
           )}
-        </nav>
+        </SiteNavigation>
       </header>
 
       <div className="feed-heading">
@@ -2101,12 +2137,12 @@ function CommunitiesPage() {
     <main className="profile-page social-page">
       <header className="site-header">
         <a className="site-brand" href="/">Nexus</a>
-        <nav aria-label="Account">
+        <SiteNavigation>
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
           <NotificationsLink authenticated={Boolean(groupData || groups.length)} />
           <a href="/">News feed</a>
-        </nav>
+        </SiteNavigation>
       </header>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
 
@@ -2904,12 +2940,12 @@ function ChatsPage() {
     <main className="profile-page social-page">
       <header className="site-header">
         <a className="site-brand" href="/">Nexus</a>
-        <nav aria-label="Account">
+        <SiteNavigation>
           <a href="/communities/">Communities</a>
           <a href="/chats/">Chats</a>
           <NotificationsLink authenticated={Boolean(viewerUsername)} />
           <a href="/">News feed</a>
-        </nav>
+        </SiteNavigation>
       </header>
       <div className="section-heading chat-page-heading">
         <div>
@@ -2919,7 +2955,7 @@ function ChatsPage() {
         {activeConversation && <span className="connection-indicator">{connectionStatus}</span>}
       </div>
       {error && <p className="notice notice-error" role="alert">{error}</p>}
-      <div className="chat-layout">
+      <div className={activeConversation ? 'chat-layout has-active-conversation' : 'chat-layout'}>
         <aside className="content-card chat-sidebar">
           <div className="chat-start-forms">
             <button
@@ -2969,6 +3005,9 @@ function ChatsPage() {
         <section className="content-card chat-panel">
           {activeConversation ? (
             <>
+              <a className="chat-mobile-back" href="/chats/">
+                ← All conversations
+              </a>
               <div className="chat-panel-heading">
                 {activeConversation.kind === 'group' ? (
                   <button

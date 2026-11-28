@@ -36,6 +36,7 @@ a {
 }
 
 .site-header {
+  position: relative;
   height: 76px;
   display: flex;
   align-items: center;
@@ -46,6 +47,10 @@ a {
   display: flex;
   align-items: center;
   gap: 20px;
+}
+
+.site-nav-toggle {
+  display: none;
 }
 
 .site-header a {
@@ -1236,10 +1241,6 @@ a {
     align-items: flex-start;
   }
 
-  .site-header nav {
-    gap: 10px;
-    font-size: 12px;
-  }
 }
 
 .feed-composer h2 {
@@ -1819,6 +1820,10 @@ a {
   min-height: 600px;
   flex-direction: column;
   padding: 0;
+}
+
+.chat-mobile-back {
+  display: none;
 }
 
 .chat-panel-heading {
@@ -2456,5 +2461,237 @@ a {
 
   .feed-heading h1 {
     font-size: 24px;
+  }
+
+  .site-header {
+    z-index: 5;
+    height: auto;
+    min-height: 64px;
+  }
+
+  .site-nav-toggle {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 14px;
+    border: 1px solid #dce1eb;
+    border-radius: 9px;
+    background: #fff;
+    color: #25304a;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 650;
+  }
+
+  .site-header .site-navigation {
+    position: absolute;
+    z-index: 6;
+    top: calc(100% - 2px);
+    right: 0;
+    display: none;
+    width: min(280px, calc(100vw - 32px));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 8px;
+    border: 1px solid #e7eaf0;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 12px 28px rgb(23 32 51 / 14%);
+  }
+
+  .site-header .site-navigation.is-open {
+    display: flex;
+  }
+
+  .site-header .site-navigation > a {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    padding: 8px 10px;
+    border-radius: 8px;
+  }
+
+  .site-header .site-navigation > a:hover {
+    background: #f3f5f9;
+  }
+
+  .site-header .site-navigation .nav-register {
+    justify-content: center;
+  }
+
+  .profile-page {
+    padding-bottom: 28px;
+  }
+
+  .content-card {
+    padding: 16px;
+  }
+
+  .chat-panel {
+    padding: 0;
+  }
+
+  .section-heading {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .section-heading > button {
+    min-height: 44px;
+  }
+
+  .button {
+    min-height: 44px;
+  }
+
+  .post-meta {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .notification-item,
+  .friend-invitation,
+  .admin-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .notification-actions,
+  .friend-invitation-actions {
+    justify-content: flex-start;
+  }
+
+  .admin-search {
+    flex-wrap: wrap;
+  }
+
+  .admin-search input {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .chat-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-layout:not(.has-active-conversation) .chat-panel {
+    display: none;
+  }
+
+  .chat-layout.has-active-conversation .chat-sidebar {
+    display: none;
+  }
+
+  .chat-layout.has-active-conversation .chat-panel {
+    height: calc(100dvh - 190px);
+    min-height: min(65vh, 560px);
+  }
+
+  .chat-mobile-back {
+    display: block;
+    padding: 10px 14px;
+    border-bottom: 1px solid #edf0f5;
+    color: #3457d5;
+    font-size: 14px;
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  .chat-panel-heading {
+    padding: 12px 14px;
+  }
+
+  .message-list {
+    padding: 12px;
+  }
+
+  .message-compose {
+    padding: 10px 12px;
+  }
+
+  .message-compose input,
+  .message-compose textarea,
+  .social-form input,
+  .social-form textarea,
+  .feed-composer input,
+  .feed-composer textarea,
+  .feed-composer select,
+  .profile-form input,
+  .profile-form textarea {
+    min-width: 0;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .composer-modal {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .group-settings-modal {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .image-viewer-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .image-viewer-controls button {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .notification-tabs {
+    overflow-x: auto;
+  }
+
+  .notification-tab {
+    flex: 0 0 auto;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  .profile-page {
+    width: calc(100% - 20px);
+  }
+
+  .content-card {
+    padding: 14px;
+  }
+
+  .chat-panel {
+    padding: 0;
+  }
+
+  .profile-identity {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .connection-counts {
+    gap: 20px;
+  }
+
+  .form-actions,
+  .feed-controls,
+  .community-actions,
+  .friend-invitation-actions {
+    flex-wrap: wrap;
+  }
+
+  .review-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat-direct-heading {
+    flex-wrap: wrap;
+  }
+
+  .message-compose-row {
+    flex-wrap: wrap;
   }
 }
